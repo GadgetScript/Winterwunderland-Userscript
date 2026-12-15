@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
 // @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
-// @version      2.11.1
+// @version      2.11.2
 // @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
 // @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
@@ -250,6 +250,7 @@
     nacht: {
       aktiv: true,             // Tag/Nacht über das Menü umschaltbar (wird gemerkt)
       himmel: 0.55,            // Deckkraft des Nachthimmels am oberen Rand
+      mond: 0.55,              // Deckkraft des Mondes
       abdunkeln: 0.25,         // wie stark die Szene nachts bläulich abgedunkelt wird
       polarlicht: true,
       sternschnuppen: true,
@@ -4520,14 +4521,15 @@
       }
     }
 
-    ctx.globalAlpha = a;
+    ctx.globalAlpha = a * CONFIG.nacht.mond;
     ctx.drawImage(NACHT.mond, W * 0.17 - 80, H * 0.11 - 80, 160, 160);
 
-    ctx.fillStyle = '#fff';
+    // warmgelb, damit man die Sterne von den weißen Flocken unterscheiden kann
+    ctx.fillStyle = '#ffd979';
     for (const s of NACHT.sterne) {
       ctx.globalAlpha = a * s.hell * (0.6 + 0.4 * Math.sin(simZeit * s.f + s.ph));
       if (s.r < 1.4) ctx.fillRect(s.x, s.y, s.r, s.r);
-      else ctx.drawImage(NACHT.sternSpr, s.x - s.r * 4, s.y - s.r * 4, s.r * 8, s.r * 8);
+      else ctx.drawImage(NACHT.goldSpr, s.x - s.r * 4, s.y - s.r * 4, s.r * 8, s.r * 8);
     }
 
     const pl = NACHT.polar;

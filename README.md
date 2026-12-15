@@ -71,6 +71,7 @@ Alle Optionen stehen oben im Skript im Block `CONFIG`. Jede Funktion lässt sich
 | `hase.schneehase` | Jeder zweite Hase ist ein weißer Schneehase (Standard `true`) |
 | `menue.aktiv` | Radialmenü ein/aus, `menue.ruhe` = Deckkraft im Ruhezustand |
 | `nacht.himmel` | Wie dunkel der Nachthimmel oben ist (Standard `0.55`) |
+| `nacht.mond` | Deckkraft des Mondes (Standard `0.55`) |
 | `sturm.dauer` | Länge eines Schneesturms in Sekunden |
 | `boden.zielHoehe` | Wie hoch der Schnee im Mittel liegt |
 | `schneemann.max` | Maximale Anzahl Schneemänner |
