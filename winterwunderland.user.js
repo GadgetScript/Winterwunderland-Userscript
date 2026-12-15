@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
 // @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
-// @version      2.6.1
+// @version      2.7.0
 // @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
 // @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
@@ -35,7 +35,7 @@
   // Läuft auf dieser Seite gerade ein Video, bei dem der Schnee stören würde?
   function videoLaeuft() {
     if (document.fullscreenElement || document.webkitFullscreenElement) return true;
-    for (const v of document.querySelectorAll('video')) {
+    for (const v of document.getElementsByTagName('video')) {
       if (v.paused || v.ended || v.readyState < 3) continue;
       if (v.muted && v.loop) continue;              // dekorative Hintergrundvideos ignorieren
       const r = v.getBoundingClientRect();
@@ -100,6 +100,10 @@
    * ===================================================================== */
   const CONFIG = {
     maxDPR: 2,                 // Renderauflösung (2 = scharf auf HiDPI, 1 = sparsamer)
+    leistung: {
+      maxFPS: 60,              // Bildrate begrenzen (spart auf 120/144-Hz-Monitoren viel Leistung)
+      autoQualitaet: true,     // bei Ruckeln automatisch Auflösung, Flockenzahl und Bildrate senken
+    },
     zIndex: 2147483646,
 
     flocken: {
@@ -468,8 +472,11 @@
       B.phasen = { l1: rnd(520, 820), l2: rnd(230, 360), l3: rnd(110, 170), p1: rnd(0, TAU), p2: rnd(0, TAU), p3: rnd(0, TAU) };
     }
     B.cacheH = Math.ceil(CONFIG.boden.maxVerwehung * 1.5 + 24);
-    B.cache = makeCanvas(W * dpr, B.cacheH * dpr);
+    // Die weiche Schneedecke braucht keine HiDPI-Auflösung: 1x spart bis zu 75 % Pixel
+    B.dpr = Math.min(dpr, 1);
+    B.cache = makeCanvas(W * B.dpr, B.cacheH * B.dpr);
     B.cctx = B.cache.getContext('2d');
+    B.gez = new Float32Array(n).fill(-1);
     profilBerechnen();
     B.glitzer = [];
     for (let i = 0; i < Math.round(W / 28); i++) B.glitzer.push({ x: rnd(0, W), ph: rnd(0, TAU), sp: rnd(1.5, 4), dy: rnd(1, 7) });
@@ -616,7 +623,8 @@
 
   function bodenCacheZeichnen() {
     const g = B.cctx, ch = B.cacheH, h = B.h, n = B.n, cw = B.cw, ys = B.ys;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    B.gez.set(h);
+    g.setTransform(B.dpr, 0, 0, B.dpr, 0, 0);
     g.clearRect(0, 0, W, ch);
     let max = 0;
     for (let i = 0; i < n; i++) {
@@ -636,39 +644,53 @@
       g.closePath();
     };
 
+    // dunkler Saum über der Kante (ersetzt den teuren Schattenblur)
+    const kante = () => {
+      g.beginPath();
+      g.moveTo(-2, ys[0]);
+      for (let i = 0; i < n; i++) g.lineTo(i * cw, ys[i]);
+      g.lineTo(W + 2, ys[n - 1]);
+    };
+    kante();
+    g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(15,35,70,0.07)';
+    g.lineWidth = 9;
+    g.stroke();
+    g.strokeStyle = 'rgba(15,35,70,0.13)';
+    g.lineWidth = 4;
+    g.stroke();
     pfad();
     const gr = g.createLinearGradient(0, ch - CONFIG.boden.maxVerwehung, 0, ch);
     gr.addColorStop(0, '#fcfdff');
     gr.addColorStop(0.55, '#eef4fb');
     gr.addColorStop(1, '#d2dfee');
-    g.save();
-    g.shadowColor = 'rgba(15,35,70,0.38)';
-    g.shadowBlur = 8;
     g.fillStyle = gr;
     g.fill();
-    g.restore();
 
     // Licht von oben links: Leehänge bläulich, Luvhänge hell
     g.save();
     pfad();
     g.clip();
+    // benachbarte Spalten mit gleicher Helligkeit werden zu einem Rechteck zusammengefasst
     const sp = 5;
-    g.fillStyle = 'rgb(118,148,200)';
-    for (let i = sp; i < n - sp; i++) {
-      const s = (ys[i + sp] - ys[i - sp]) / (2 * sp * cw);
-      if (s > 0.03) {
-        g.globalAlpha = Math.min(0.3, (s - 0.03) * 0.45);
-        g.fillRect(i * cw - 0.3, ys[i], cw + 0.6, 30);
+    const streifen = (farbe, alphaFn, tiefe) => {
+      g.fillStyle = farbe;
+      let start = -1, stufe = 0, oben = 0;
+      const abschliessen = (ende) => {
+        if (start >= 0 && stufe > 0) {
+          g.globalAlpha = stufe / 20;
+          g.fillRect(start * cw - 0.3, oben, (ende - start) * cw + 0.6, tiefe + 6);
+        }
+      };
+      for (let i = sp; i < n - sp; i++) {
+        const st = Math.round(alphaFn((ys[i + sp] - ys[i - sp]) / (2 * sp * cw)) * 20);
+        if (st !== stufe) { abschliessen(i); start = i; stufe = st; oben = ys[i]; }
+        else if (ys[i] < oben) oben = ys[i];
       }
-    }
-    g.fillStyle = '#ffffff';
-    for (let i = sp; i < n - sp; i++) {
-      const s = (ys[i + sp] - ys[i - sp]) / (2 * sp * cw);
-      if (s < -0.03) {
-        g.globalAlpha = Math.min(0.6, (-s - 0.03) * 0.8);
-        g.fillRect(i * cw - 0.3, ys[i], cw + 0.6, 14);
-      }
-    }
+      abschliessen(n - sp);
+    };
+    streifen('rgb(118,148,200)', (s) => (s > 0.03 ? Math.min(0.3, (s - 0.03) * 0.45) : 0), 30);
+    streifen('#ffffff', (s) => (s < -0.03 ? Math.min(0.6, (-s - 0.03) * 0.8) : 0), 14);
     g.restore();
 
     // Oberkante
@@ -690,8 +712,12 @@
     if (!CONFIG.boden.aktiv || !B.cache) return;
     B.cacheTimer -= dt;
     if (B.cacheTimer <= 0) {
-      bodenCacheZeichnen();
-      B.cacheTimer = SCH.aktiv ? 0 : 0.05;
+      B.cacheTimer = SCH.aktiv ? 0 : 0.1;
+      // nur neu zeichnen, wenn sich die Schneedecke sichtbar verändert hat
+      const schwelle = SCH.aktiv ? 0.05 : 0.25;
+      let geaendert = false;
+      for (let i = 0; i < B.n; i++) if (Math.abs(B.h[i] - B.gez[i]) > schwelle) { geaendert = true; break; }
+      if (geaendert) bodenCacheZeichnen();
     }
     ctx.drawImage(B.cache, 0, H - B.cacheH, W, B.cacheH);
 
@@ -722,6 +748,8 @@
     E.cacheH = Math.ceil(CONFIG.eiszapfen.maxLaenge + 24);
     E.cache = makeCanvas(W * dpr, E.cacheH * dpr);
     E.cctx = E.cache.getContext('2d');
+    E.rand = makeCanvas(W * dpr, 24 * dpr);
+    E.randDirty = true;
     const nK = Math.ceil(W / E.kStep) + 2;
     E.kante = new Float32Array(nK);
     const ph = [rnd(0, TAU), rnd(0, TAU), rnd(0, TAU)];
@@ -790,10 +818,17 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, E.cacheH);
     for (const z of E.zapfen) {
+      z.gezeichnet = z.laenge;
       if (z.laenge < 0.6) continue;
       zapfenFuellen(g, z.x, kanteBei(z.x) - 3, z.laenge + 3, z.breite, z.seed);
     }
-    // Schneekante am oberen Rand
+  }
+
+  // Die Schneekante ändert sich nie und wird nur einmal gezeichnet
+  function eisRandZeichnen() {
+    const g = E.rand.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, 24);
     g.beginPath();
     g.moveTo(-2, -2);
     for (let k = 0; k < E.kante.length; k++) g.lineTo(k * E.kStep, E.kante[k]);
@@ -850,7 +885,11 @@
       }
     }
     E.timer -= dt;
-    if (geaendert && E.timer <= 0) { E.dirty = true; E.timer = 0.4; }
+    if (geaendert && E.timer <= 0) {
+      E.timer = 1;
+      // erst neu zeichnen, wenn ein Zapfen um mindestens einen halben Pixel gewachsen ist
+      for (const z of E.zapfen) if (z.laenge - (z.gezeichnet || 0) >= 0.5) { E.dirty = true; break; }
+    }
 
     for (let i = E.tropfen.length - 1; i >= 0; i--) {
       const t = E.tropfen[i];
@@ -912,7 +951,9 @@
   function eisRender() {
     if (!CONFIG.eiszapfen.aktiv || !E.cache) return;
     if (E.dirty) { eisCacheZeichnen(); E.dirty = false; }
+    if (E.randDirty) { eisRandZeichnen(); E.randDirty = false; }
     ctx.drawImage(E.cache, 0, 0, W, E.cacheH);
+    ctx.drawImage(E.rand, 0, 0, W, 24);
 
     if (E.glanz) {
       const z = E.glanz.z, a = Math.sin(E.glanz.t / 0.6 * Math.PI);
@@ -1131,7 +1172,7 @@
     const A = W * H, F = CONFIG.flocken;
     const ziele = { hinten: A * F.dichteHinten, mitte: A * F.dichteMitte, vorne: A * F.dichteVorne };
     const summe = ziele.hinten + ziele.mitte + ziele.vorne;
-    const k = summe > F.maxGesamt ? F.maxGesamt / summe : 1;
+    const k = (summe > F.maxGesamt ? F.maxGesamt / summe : 1) * (QUALI.stufe >= 2 ? 0.6 : 1);
     for (const name of Object.keys(ziele)) {
       const ziel = Math.round(ziele[name] * k), arr = FL[name];
       while (arr.length < ziel) arr.push(neueFlocke(name, false));
@@ -1705,12 +1746,24 @@
     const r = R1 * sm.s * 0.6;
     return (oberflaecheY(sm.x - r) + oberflaecheY(sm.x) * 2 + oberflaecheY(sm.x + r)) / 4;
   }
+  // wird pro Flocke und Frame mehrfach abgefragt: Objekte werden wiederverwendet statt neu erzeugt
+  const KREIS_DEF = [[4, Y_BASIS, R1], [5.5, Y_MITTE, R2], [6.9, Y_KOPF, R3]];
   function smKreise(sm) {
-    const s = sm.s, out = [];
-    if (sm.bauZeit >= 4) out.push({ x: sm.x, y: sm.y + Y_BASIS * s, r: R1 * s, k: 0 });
-    if (sm.bauZeit >= 5.5) out.push({ x: sm.x, y: sm.y + Y_MITTE * s, r: R2 * s, k: 1 });
-    if (sm.bauZeit >= 6.9) out.push({ x: sm.x, y: sm.y + Y_KOPF * s, r: R3 * s, k: 2 });
-    return out;
+    if (!sm._kreise) sm._kreise = { liste: [], obj: [{ k: 0 }, { k: 1 }, { k: 2 }], t: -1 };
+    const c = sm._kreise;
+    if (c.t === simZeit) return c.liste;
+    c.t = simZeit;
+    c.liste.length = 0;
+    for (let k = 0; k < 3; k++) {
+      const [ab, ly, r] = KREIS_DEF[k];
+      if (sm.bauZeit < ab) break;
+      const o = c.obj[k];
+      o.x = sm.x;
+      o.y = sm.y + ly * sm.s;
+      o.r = r * sm.s;
+      c.liste.push(o);
+    }
+    return c.liste;
   }
   function smKopfAnker(sm) {
     return () => (SM.includes(sm) ? { x: sm.x, y: sm.y + (Y_KOPF - R3 - (sm.bauZeit > 9.7 ? 18 : 2)) * sm.s } : null);
@@ -2761,7 +2814,7 @@
       let geaendert = false;
       for (const e of t.ebenen) if (e.schnee < 1) { e.schnee = Math.min(1, e.schnee + dt / 200); geaendert = true; }
       t.cacheTimer -= dt;
-      if (geaendert && t.cacheTimer <= 0) { t.dirty = true; t.cacheTimer = 3; }
+      if (geaendert && t.cacheTimer <= 0) { t.dirty = true; t.cacheTimer = 10; }
       if (CONFIG.tannen.schneeRutschen) {
         t.rutschT -= dt;
         if (t.rutschT <= 0) {
@@ -4140,23 +4193,71 @@
     schieberZeichnen();
   }
 
+  const QUALI = { stufe: 0, summe: 0, anzahl: 0, start: 0, fpsGrenze: 0, naechster: 0 };
+
   function frame(ts) {
     rafId = requestAnimationFrame(frame);
-    if (letzteZeit === null) { letzteZeit = ts; return; }
+    if (letzteZeit === null) { letzteZeit = ts; QUALI.start = ts; QUALI.summe = 0; QUALI.anzahl = 0; QUALI.naechster = ts; return; }
+    // Bildrate begrenzen: auf schnellen Monitoren wird nicht jedes Bild berechnet.
+    // Der Takt läuft gleichmäßig weiter, so ergeben sich im Mittel genau maxFPS Bilder.
+    const fps = QUALI.fpsGrenze || CONFIG.leistung.maxFPS;
+    if (fps > 0) {
+      const iv = 1000 / fps;
+      if (ts < QUALI.naechster - iv * 0.25) return;
+      QUALI.naechster = Math.max(QUALI.naechster + iv, ts - iv);
+    }
     let dt = (ts - letzteZeit) / 1000;
     letzteZeit = ts;
     if (!(dt > 0)) return;
+    qualitaetMessen(ts, dt);
     dt = Math.min(dt, 0.05);
     simZeit += dt;
     update(dt);
     render(dt);
   }
 
+  // Ruckelt es über mehrere Sekunden, wird die Qualität stufenweise gesenkt:
+  // 1. Auflösung auf 1x, 2. weniger Flocken, 3. Bildrate auf 30 fps
+  function qualitaetMessen(ts, dt) {
+    if (!CONFIG.leistung.autoQualitaet || QUALI.stufe >= 3) return;
+    if (dt > 0.25) return;                         // Aussetzer (Tab im Hintergrund o. Ä.) ignorieren
+    if (ts - QUALI.start < 3000) return;          // Einschwingzeit nach Start oder Einblenden
+    QUALI.summe += dt;
+    QUALI.anzahl++;
+    if (QUALI.summe < 4) return;
+    const mittel = QUALI.summe / QUALI.anzahl;
+    const ziel = 1 / (QUALI.fpsGrenze || CONFIG.leistung.maxFPS || 60);
+    QUALI.summe = 0;
+    QUALI.anzahl = 0;
+    if (mittel < ziel * 1.5) return;               // läuft flüssig
+    QUALI.stufe++;
+    if (QUALI.stufe === 1 && dpr > 1) aufloesungSetzen(1);
+    else if (QUALI.stufe <= 2) { QUALI.stufe = 2; flockenAnpassen(); }
+    else QUALI.fpsGrenze = 30;
+    QUALI.start = ts;
+  }
+
+  function aufloesungSetzen(neu) {
+    dpr = neu;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    bodenInit();
+    if (CONFIG.eiszapfen.aktiv && E.cache) {
+      E.cache = makeCanvas(W * dpr, E.cacheH * dpr);
+      E.cctx = E.cache.getContext('2d');
+      E.rand = makeCanvas(W * dpr, 24 * dpr);
+      E.dirty = true;
+      E.randDirty = true;
+    }
+    for (const t of TANNEN.liste) { t.cache = null; t.dirty = true; }
+    for (const sc of SCHILDER) { sc.cache = null; sc.dirty = true; }
+  }
+
   /* =====================================================================
    *  GRÖSSE, START, STOPP
    * ===================================================================== */
   function groesseAnpassen() {
-    dpr = Math.min(CONFIG.maxDPR, window.devicePixelRatio || 1);
+    dpr = Math.min(QUALI.stufe >= 1 ? 1 : CONFIG.maxDPR, window.devicePixelRatio || 1);
     W = window.innerWidth;
     H = window.innerHeight;
     canvas.width = Math.floor(W * dpr);
@@ -4291,7 +4392,7 @@
   const VIDEO_RAHMEN = new Map();
   let videoRuheSeit = 0;
   function videoPruefen() {
-    if (!laeuft) return;
+    if (!laeuft || document.hidden) return;
     let aktiv = false;
     if (CONFIG.videoPause.aktiv) {
       aktiv = videoLaeuft();
