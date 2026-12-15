@@ -27,7 +27,7 @@ Im Tampermonkey-Menü kann das Overlay für alle Seiten abgeschaltet oder die Sz
 
 1. [Tampermonkey](https://www.tampermonkey.net/) in Chrome installieren.
 2. Unter `chrome://extensions` in den Details von Tampermonkey **„Nutzerskripts zulassen“** aktivieren.
-3. Die Raw-Adresse von `winterwunderland.user.js` im Browser öffnen und im Tampermonkey-Dialog auf **Installieren** klicken.
+3. **[Hier klicken zum Installieren](https://raw.githubusercontent.com/GadgetScript/Winterwunderland-Userscript/main/winterwunderland.user.js)** und im Tampermonkey-Dialog auf **Installieren** klicken.
 
 ## Updates
 
