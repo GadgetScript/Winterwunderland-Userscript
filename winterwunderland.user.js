@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
 // @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
-// @version      2.5.0
+// @version      2.6.1
 // @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
 // @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
@@ -129,6 +129,7 @@
       intervall: [60, 120],
       fahrten: [2, 4],         // Abfahrten pro Besuch
       mindestBoden: 8,
+      groesse: [1.5, 1.7],     // Größe der Kinder (1 = klein, 1.6 = passend zu den Schneemännern)
     },
 
     pinguin: {
@@ -172,6 +173,8 @@
       maxLaenge: 62,
       wachstumsDauer: 150,     // Sekunden bis ein Zapfen ausgewachsen ist
       tropfen: true,
+      tropfenAbstand: [30, 80], // Sekunden zwischen zwei Tropfen je Zapfen
+      maxTropfen: 3,           // höchstens so viele Tropfen gleichzeitig
       abbrechen: true,
     },
 
@@ -208,6 +211,12 @@
       aktiv: true,
       modus: 'einfach',        // 'einfach' oder 'doppelt' (zweimal ESC innerhalb 0,45 s)
       merken: 'seite',         // 'seite' = pro Website merken, 'global' = für alle Seiten, 'nie' = nicht merken
+    },
+
+    scrollWind: {
+      aktiv: true,
+      staerke: 1,              // wie stark Scrollen die Flocken mitreißt
+      bodenAufwirbeln: true,   // kräftiges Scrollen wirbelt auch Schnee vom Boden auf
     },
 
     videoPause: {
@@ -725,7 +734,7 @@
     let x = rnd(6, 18);
     while (x < W - 4) {
       const ziel = 5 + (CONFIG.eiszapfen.maxLaenge - 5) * Math.pow(Math.random(), 1.9);
-      E.zapfen.push({ x, ziel, laenge: ziel * rnd(0.08, 0.3), breite: rnd(3, 6) + ziel * 0.07, tempo: rnd(0.6, 1.4), seed: rnd(0, 100), tropfT: rnd(4, 22) });
+      E.zapfen.push({ x, ziel, laenge: ziel * rnd(0.08, 0.3), breite: rnd(3, 6) + ziel * 0.07, tempo: rnd(0.6, 1.4), seed: rnd(0, 100), tropfT: rnd(8, CONFIG.eiszapfen.tropfenAbstand[1]) });
       x += rnd(9, 34);
     }
     E.dirty = true;
@@ -827,11 +836,16 @@
         z.laenge = Math.min(z.ziel, z.laenge + z.ziel / dauer * z.tempo * dt);
         geaendert = true;
       }
-      if (CONFIG.eiszapfen.tropfen && z.laenge > 14) {
+      // nur längere Zapfen tropfen, und nie zu viele auf einmal
+      if (CONFIG.eiszapfen.tropfen && z.laenge > 22) {
         z.tropfT -= dt;
         if (z.tropfT <= 0) {
-          E.tropfen.push({ z, r: 0, zustand: 'wachsen', x: z.x, y: 0, vy: 0 });
-          z.tropfT = rnd(8, 28);
+          if (E.tropfen.length < CONFIG.eiszapfen.maxTropfen) {
+            E.tropfen.push({ z, r: 0, zustand: 'wachsen', x: z.x, y: 0, vy: 0 });
+            z.tropfT = rnd(CONFIG.eiszapfen.tropfenAbstand[0], CONFIG.eiszapfen.tropfenAbstand[1]);
+          } else {
+            z.tropfT = rnd(2, 6);
+          }
         }
       }
     }
@@ -3557,10 +3571,11 @@
     let b = rndInt(0, KIND_FARBEN.length - 2);
     if (b >= a) b++;
     const x = dir > 0 ? -50 : W + 50;
+    const s = rnd(CONFIG.rodeln.groesse[0], CONFIG.rodeln.groesse[1]);
     RODEL.g = {
-      zustand: 'gehen', dir, x, ziel: gipfelSuchen(), sx: x - dir * 32, sv: 0, fahrDir: 1, ende: false,
+      zustand: 'gehen', dir, x, ziel: gipfelSuchen(), sx: x - dir * 32 * s, sv: 0, fahrDir: 1, ende: false,
       fahrten: rndInt(CONFIG.rodeln.fahrten[0], CONFIG.rodeln.fahrten[1]), t: 0, ph: 0,
-      farben: [KIND_FARBEN[a], KIND_FARBEN[b]], s: rnd(0.95, 1.08), sturz: 0, sturzT: 0,
+      farben: [KIND_FARBEN[a], KIND_FARBEN[b]], s, sturz: 0, sturzT: 0,
     };
   }
 
@@ -3581,7 +3596,7 @@
       g.dir = richtung;
       g.x += richtung * 42 * dt;
       g.ph += dt * 9;
-      g.sx += (g.x - g.dir * 32 - g.sx) * Math.min(1, dt * 4);
+      g.sx += (g.x - g.dir * 32 * g.s - g.sx) * Math.min(1, dt * 4);
       if (g.ende) {
         if (g.x < -60 || g.x > W + 60) RODEL.g = null;
       } else if (Math.abs(g.ziel - g.x) < 3) {
@@ -3602,7 +3617,7 @@
         g.t = 0;
         g.sv = g.fahrDir * 75;
         g.sturz = 0;
-        blase(pick(['Juhuuu!', 'Wiiiii!', 'Schneller!', 'Los geht\'s!']), () => (RODEL.g ? { x: RODEL.g.sx, y: oberflaecheY(RODEL.g.sx) - 32 } : null), 1.6);
+        blase(pick(['Juhuuu!', 'Wiiiii!', 'Schneller!', 'Los geht\'s!']), () => (RODEL.g ? { x: RODEL.g.sx, y: oberflaecheY(RODEL.g.sx) - 32 * RODEL.g.s } : null), 1.6);
       }
     } else if (g.zustand === 'fahren') {
       const hang = (hoeheBei(g.sx - 4) - hoeheBei(g.sx + 4)) / 8;
@@ -3617,7 +3632,7 @@
         if (j >= 0 && j < B.n && B.h[j] > 3) B.h[j] -= Math.min(0.6, tempo * 0.002) * dt * 10 * 0.1;
       }
       if (tempo > 60 && Math.random() < tempo / 300) {
-        partikel({ typ: 'klumpen', x: g.sx - Math.sign(g.sv) * 14, y: oberflaecheY(g.sx) - 1, vx: -g.sv * 0.25 + rnd(-30, 30), vy: -rnd(30, 90), r: rnd(0.8, 1.8), life: rnd(0.4, 0.8), masse: 0 });
+        partikel({ typ: 'klumpen', x: g.sx - Math.sign(g.sv) * 14 * g.s, y: oberflaecheY(g.sx) - 1, vx: -g.sv * 0.25 + rnd(-30, 30), vy: -rnd(30, 90), r: rnd(0.8, 1.8), life: rnd(0.4, 0.8), masse: 0 });
       }
       const { links, rechts } = rodelBereich();
       let stopp = g.t > 0.6 && tempo < 9;
@@ -3632,14 +3647,14 @@
         g.t = 0;
         g.sturz = Math.random() < 0.25 ? 1 : 0;
         if (g.sturz) {
-          puff(g.sx + g.fahrDir * 14, oberflaecheY(g.sx), 12, 0.9);
-          blase(pick(['Uiii!', 'Hoppla!', 'Hihi!']), () => (RODEL.g ? { x: RODEL.g.sx + 14, y: oberflaecheY(RODEL.g.sx) - 20 } : null), 1.3);
+          puff(g.sx + g.fahrDir * 22 * g.s, oberflaecheY(g.sx), 12, 0.9);
+          blase(pick(['Uiii!', 'Hoppla!', 'Hihi!']), () => (RODEL.g ? { x: RODEL.g.sx + RODEL.g.fahrDir * 22 * RODEL.g.s, y: oberflaecheY(RODEL.g.sx) - 22 * RODEL.g.s } : null), 1.3);
         }
       }
     } else if (g.zustand === 'absteigen') {
       if (g.t > (g.sturz ? 1.4 : 0.6)) {
         g.fahrten--;
-        g.x = g.sx + g.fahrDir * 14;
+        g.x = g.sx + g.fahrDir * 14 * g.s;
         g.sturz = 0;
         g.zustand = 'gehen';
         if (g.fahrten <= 0) {
@@ -3798,7 +3813,7 @@
     const sw = hangWinkel(g.sx);
     // Seil beim Ziehen
     if (g.zustand === 'gehen') {
-      const hand = { x: g.x + g.dir * 8.5 * g.s * 0 + g.dir * 2, y: oberflaecheY(g.x) - 14 * g.s };
+      const hand = { x: g.x + g.dir * 2 * g.s, y: oberflaecheY(g.x) - 14 * g.s };
       const vorne = { x: g.sx + g.dir * 13 * g.s, y: sy - 7.5 * g.s };
       ctx.strokeStyle = '#6b4a2a';
       ctx.lineWidth = 1;
@@ -3809,11 +3824,11 @@
     }
     // hinteres Kind beim Gehen
     if (!sitzen) {
-      const k2x = g.zustand === 'gehen' ? g.x - g.dir * 10 : g.sx - g.fahrDir * 16;
+      const k2x = g.zustand === 'gehen' ? g.x - g.dir * 10 * g.s : g.sx - g.fahrDir * 16 * g.s;
       ctx.save();
       ctx.translate(k2x, oberflaecheY(k2x) - 1.5);
       if (g.sturz && g.zustand === 'absteigen') {
-        ctx.translate(g.fahrDir * 26, 1.5);
+        ctx.translate(g.fahrDir * 26 * g.s, 1.5);
         const p = Math.min(1, g.t / 0.4);
         ctx.rotate(g.fahrDir * lerp(0, 1.4, p) * (g.t < 1 ? 1 : lerp(1, 0, (g.t - 1) / 0.4)));
       }
@@ -3841,7 +3856,7 @@
     ctx.restore();
     // vorderes Kind
     if (!sitzen) {
-      const kx = g.zustand === 'gehen' ? g.x : g.sx + g.fahrDir * 14;
+      const kx = g.zustand === 'gehen' ? g.x : g.sx + g.fahrDir * 14 * g.s;
       ctx.save();
       ctx.translate(kx, oberflaecheY(kx) - 1.5);
       ctx.scale((g.zustand === 'gehen' ? g.dir : g.fahrDir) * g.s, g.s);
@@ -4015,6 +4030,67 @@
   }
 
   /* =====================================================================
+   *  SCROLL-WIND
+   * ===================================================================== */
+  const SCROLL = { dy: 0, dx: 0, pos: new WeakMap() };
+
+  // Scroll-Ereignisse aller scrollbaren Bereiche (Seite und innere Container) sammeln
+  document.addEventListener('scroll', (e) => {
+    if (!laeuft || !CONFIG.scrollWind.aktiv) return;
+    const t = e.target === document ? (document.scrollingElement || document.documentElement) : e.target;
+    if (!t || typeof t.scrollTop !== 'number') return;
+    const neu = { x: t.scrollLeft, y: t.scrollTop };
+    const alt = SCROLL.pos.get(t);
+    SCROLL.pos.set(t, neu);
+    if (!alt) return;
+    SCROLL.dy += neu.y - alt.y;
+    SCROLL.dx += neu.x - alt.x;
+  }, { capture: true, passive: true });
+
+  function scrollPositionenMerken() {
+    const s = document.scrollingElement || document.documentElement;
+    if (s) SCROLL.pos.set(s, { x: s.scrollLeft, y: s.scrollTop });
+  }
+
+  function scrollWindUpdate() {
+    const dy = clamp(SCROLL.dy, -400, 400), dx = clamp(SCROLL.dx, -400, 400);
+    SCROLL.dy = 0;
+    SCROLL.dx = 0;
+    if (!CONFIG.scrollWind.aktiv || (!dy && !dx)) return;
+    const k = CONFIG.scrollWind.staerke;
+    const staerke = Math.abs(dy) + Math.abs(dx);
+    const ebenen = { hinten: 0.4, mitte: 0.7, vorne: 1 };
+    for (const name of Object.keys(ebenen)) {
+      const f0 = ebenen[name] * k;
+      for (const f of FL[name]) {
+        const zufall = rnd(0.6, 1.4);
+        f.schubY = clamp(f.schubY + dy * 1.8 * f0 * zufall, -400, 400);
+        f.schubX = clamp(f.schubX + (dx * 1.8 + rnd(-0.5, 0.5) * staerke) * f0 * zufall, -400, 400);
+        f.vrot = clamp(f.vrot + rnd(-1, 1) * staerke * 0.004, -3, 3);
+      }
+    }
+    // Schnee vom Boden aufwirbeln
+    if (CONFIG.scrollWind.bodenAufwirbeln && CONFIG.boden.aktiv && B.n) {
+      const s = Math.min(1, staerke / 120) * k;
+      if (s > 0.15) {
+        const anzahl = Math.round(s * 14);
+        for (let i = 0; i < anzahl; i++) {
+          const x = rnd(TANNEN.randL * 0.5, W - TANNEN.randR * 0.5);
+          const j = clamp(Math.round(x / B.cw), 0, B.n - 1);
+          if (B.h[j] < 2.5) continue;
+          const e = Math.min(0.5, B.h[j] * 0.05);
+          B.h[j] -= e;
+          partikel({
+            typ: 'staub', x, y: H - B.h[j] - 1,
+            vx: dx * 0.6 + rnd(-50, 50), vy: -rnd(60, 170) * s + (dy > 0 ? dy * 0.2 : 0),
+            r: rnd(0.8, 1.8), life: rnd(1, 2.2), masse: e / KERN_SUMME * 2.2,
+          });
+        }
+      }
+    }
+  }
+
+  /* =====================================================================
    *  HAUPTSCHLEIFE
    * ===================================================================== */
   function update(dt) {
@@ -4033,6 +4109,7 @@
     pinguinUpdate(dt);
     baelleUpdate(dt);
     schieberUpdate(dt);
+    scrollWindUpdate();
     flockenUpdate(dt);
     partikelUpdate(dt);
     blasenUpdate(dt);
@@ -4151,6 +4228,7 @@
     zustandZuruecksetzen();
     groesseAnpassen();
     window.addEventListener('resize', onResize);
+    scrollPositionenMerken();
     rafId = null;
     sichtbarkeitAnwenden(true);
     videoTimer = setInterval(videoPruefen, 1000);
