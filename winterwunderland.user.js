@@ -1,17 +1,18 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
-// @namespace    GadgetScript/winterwunderland
+// @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
 // @version      2.5.0
-// @description  Schneefall mit Verwehungen, Tannen mit Lichterketten und Lametta, Hase, Rotkehlchen, rodelnde Kinder, Pinguin, Countdown-Schilder, Eiszapfen, Schneemännern, Schneeballschlacht, Weihnachtsmann-Schlitten und Schneeschieber (STRG). ESC blendet das Overlay aus und ein.
+// @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
+// @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
+// @updateURL    https://raw.githubusercontent.com/GadgetScript/Winterwunderland-Userscript/main/winterwunderland.user.js
+// @downloadURL  https://raw.githubusercontent.com/GadgetScript/Winterwunderland-Userscript/main/winterwunderland.user.js
 // @match        *://*/*
 // @run-at       document-start
 // @grant        GM_registerMenuCommand
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
-// @updateURL    https://raw.githubusercontent.com/GadgetScript/Winterwunderland-Userscript/main/winterwunderland.user.js
-// @downloadURL  https://raw.githubusercontent.com/GadgetScript/Winterwunderland-Userscript/main/winterwunderland.user.js
 // ==/UserScript==
 
 (function () {
