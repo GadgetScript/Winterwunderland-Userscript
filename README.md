@@ -6,13 +6,16 @@ Ein Userscript für Tampermonkey, das jede Website in eine kleine Winterlandscha
 
 - **Schneefall** in drei Tiefenebenen mit realistischen, taumelnden Schneekristallen
 - **Schneedecke mit Verwehungen**, die der Wind formt und umlagert
-- **Eiszapfen** am oberen Rand, die wachsen, tropfen und gelegentlich abbrechen
+- **Eiszapfen** am oberen Rand, die wachsen und gelegentlich abbrechen (Tropfen über `eiszapfen.tropfen` zuschaltbar)
 - **Tannen** mit Lichterketten, Lametta und leuchtendem Stern
 - **Schneemänner** (bis zu 5), die nach und nach gebaut werden und sich Schneeballschlachten liefern
 - **Weihnachtsmann-Schlitten** mit Rentieren, Glitzerschweif und verlorenen Geschenken
 - **Tiere und Gäste:** Hase, Rotkehlchen, rodelnde Kinder und ab und zu ein Pinguin
 - **Countdown-Schilder** bis Heiligabend und nach Weihnachten bis Silvester
 - **Pause bei Videos:** Der Schnee blendet sich aus, solange ein Video läuft
+- **Nachtmodus** mit Mond, funkelnden Sternen, goldenen Sternschnuppen und gelegentlichem Polarlicht
+- **Schneesturm** auf Knopfdruck, ein zweiter Klick beendet ihn
+- **Radialmenü** oben rechts für alle Schalter
 
 ## Bedienung
 
@@ -20,6 +23,20 @@ Ein Userscript für Tampermonkey, das jede Website in eine kleine Winterlandscha
 |---|---|
 | `ESC` | Overlay aus- und einblenden. Der Zustand wird pro Website gemerkt. |
 | `STRG` gedrückt halten + Maus | Schneeschieber: Schnee schieben und werfen, Eiszapfen abschlagen, Schnee von Tannen und Schildern klopfen, Geschenke ausgraben |
+
+Oben rechts sitzt ein blasser Schneeflocken-Knopf. Fährt man mit der Maus darüber, klappt das Menü auf:
+
+| Knopf | Wirkung |
+|---|---|
+| Auge | Overlay aus- und einblenden (wie ESC) |
+| Wolke | Schneefall stoppen oder starten. Vorhandene Flocken fallen noch zu Ende, beim Starten rieselt es langsam wieder los |
+| Wind | 20 Sekunden Schneesturm, nochmal klicken beendet ihn |
+| Vorspulen | Gedrückt halten: der Schnee am Boden wächst schneller |
+| Schieber | Schneeschieber dauerhaft an, ohne STRG. Der Mauszeiger bleibt sichtbar |
+| Mond/Sonne | Zwischen Tag und Nacht wechseln |
+| Pfeil | Szene zurücksetzen |
+
+Den Knopf kann man mit gedrückter Maustaste verschieben. Position, Tag/Nacht und Schneefall werden für alle Seiten gemerkt.
 
 Im Tampermonkey-Menü kann das Overlay für alle Seiten abgeschaltet oder die Szene zurückgesetzt werden.
 
@@ -50,6 +67,11 @@ Alle Optionen stehen oben im Skript im Block `CONFIG`. Jede Funktion lässt sich
 | `esc.modus` | `'doppelt'`: erst zweimal ESC kurz hintereinander blendet um |
 | `esc.merken` | `'seite'`, `'global'` oder `'nie'` |
 | `videoPause.aktiv` | Pause bei Videos ein/aus |
+| `hase.max` | Wie viele Hasen gleichzeitig herumhüpfen (Standard `2`) |
+| `hase.schneehase` | Jeder zweite Hase ist ein weißer Schneehase (Standard `true`) |
+| `menue.aktiv` | Radialmenü ein/aus, `menue.ruhe` = Deckkraft im Ruhezustand |
+| `nacht.himmel` | Wie dunkel der Nachthimmel oben ist (Standard `0.55`) |
+| `sturm.dauer` | Länge eines Schneesturms in Sekunden |
 | `boden.zielHoehe` | Wie hoch der Schnee im Mittel liegt |
 | `schneemann.max` | Maximale Anzahl Schneemänner |
 | `schild.silvesterAb` | Ab welchem Dezembertag das Silvester-Schild erscheint |

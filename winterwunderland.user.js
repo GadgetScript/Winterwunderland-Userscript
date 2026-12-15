@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
 // @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
-// @version      2.7.0
+// @version      2.11.1
 // @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
 // @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
@@ -32,6 +32,9 @@
     if (/^(INPUT|TEXTAREA)$/.test(t.tagName)) return !!t.value;
     return false;
   }
+  // Tasten erkennen, mit e.code als Rückfall (manche Seiten/Layouts liefern abweichende e.key)
+  const istEsc = (e) => e.key === 'Escape' || e.key === 'Esc' || e.code === 'Escape';
+  const istStrg = (e) => e.key === 'Control' || e.code === 'ControlLeft' || e.code === 'ControlRight';
   // Läuft auf dieser Seite gerade ein Video, bei dem der Schnee stören würde?
   function videoLaeuft() {
     if (document.fullscreenElement || document.webkitFullscreenElement) return true;
@@ -62,11 +65,11 @@
     const senden = (daten) => { try { window.parent.postMessage(Object.assign({ [NACHRICHT]: 1 }, daten), '*'); } catch (_) { /* ignorieren */ } };
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
-      if (e.key === 'Escape') senden({ typ: 'esc', blockiert: escBlockiert(echtesZiel(e)) });
-      else if (e.key === 'Control') senden({ typ: 'strgAn', x: mx, y: my, altgr: e.getModifierState && e.getModifierState('AltGraph') });
+      if (istEsc(e)) senden({ typ: 'esc', blockiert: escBlockiert(echtesZiel(e)) });
+      else if (istStrg(e)) senden({ typ: 'strgAn', x: mx, y: my, altgr: e.getModifierState && e.getModifierState('AltGraph') });
       else senden({ typ: 'taste' });
     }, true);
-    window.addEventListener('keyup', (e) => { if (e.key === 'Control') senden({ typ: 'strgAus' }); }, true);
+    window.addEventListener('keyup', (e) => { if (istStrg(e)) senden({ typ: 'strgAus' }); }, true);
     window.addEventListener('mousemove', (e) => {
       mx = e.clientX;
       my = e.clientY;
@@ -160,6 +163,9 @@
       aktiv: true,
       ersterNach: 20,
       intervall: [40, 80],
+      max: 2,                  // höchstens so viele Hasen gleichzeitig
+      paarChance: 0.35,        // Chance, dass kurz nach einem Hasen ein zweiter kommt
+      schneehase: true,        // jeder zweite Hase hat weißes Winterfell
     },
 
     boden: {
@@ -176,7 +182,7 @@
       aktiv: true,
       maxLaenge: 62,
       wachstumsDauer: 150,     // Sekunden bis ein Zapfen ausgewachsen ist
-      tropfen: true,
+      tropfen: false, // Eiszapfen tropfen (standardmäßig aus)
       tropfenAbstand: [30, 80], // Sekunden zwischen zwei Tropfen je Zapfen
       maxTropfen: 3,           // höchstens so viele Tropfen gleichzeitig
       abbrechen: true,
@@ -226,6 +232,27 @@
     videoPause: {
       aktiv: true,             // Schnee ausblenden, solange ein Video läuft oder etwas im Vollbild ist
       nachlauf: 1.5,           // Sekunden nach Videoende, bis der Schnee zurückkommt
+    },
+
+    menue: {
+      aktiv: true,             // Radialmenü oben rechts (beim Darüberfahren sichtbar, mit der Maus verschiebbar)
+      ruhe: 0.12,              // Deckkraft des Menüknopfs, solange die Maus nicht darauf ist
+      vorspulen: 60,           // so viel schneller wächst der Boden, solange die Vorspultaste gehalten wird
+    },
+
+    sturm: {
+      aktiv: true,             // Schneesturm über das Menü
+      dauer: 20,               // Sekunden
+      wind: 110,               // px/s zusätzlicher Wind
+      dichte: 0.00009,         // zusätzliche Flocken pro px²
+    },
+
+    nacht: {
+      aktiv: true,             // Tag/Nacht über das Menü umschaltbar (wird gemerkt)
+      himmel: 0.55,            // Deckkraft des Nachthimmels am oberen Rand
+      abdunkeln: 0.25,         // wie stark die Szene nachts bläulich abgedunkelt wird
+      polarlicht: true,
+      sternschnuppen: true,
     },
 
     sprechblasen: true,
@@ -440,7 +467,7 @@
       return true;
     });
     WIND.boeAnteil = boe;
-    WIND.aktuell = (windBasis() + boe) * CONFIG.wind.staerke;
+    WIND.aktuell = (windBasis() + boe + STURM.wind * STURM.anteil) * CONFIG.wind.staerke;
   }
 
   /* =====================================================================
@@ -562,7 +589,9 @@
 
     const ziel = CONFIG.boden.zielHoehe, maxV = CONFIG.boden.maxVerwehung;
     const global = B.mittel > ziel ? clamp(1 - (B.mittel - ziel) / (ziel * 0.4), 0, 1) : 1;
-    const zu = CONFIG.boden.grundZuwachs * CONFIG.boden.wachstum * dt * global;
+    // Vorspultaste gehalten: deutlich schneller. Sonst folgt der Zuwachs dem Schneefall (aus = kein Zuwachs, Sturm = mehr)
+    const faktor = VORSPUL.an ? CONFIG.menue.vorspulen : SCHNEEFALL.anteil * (1 + 3 * STURM.anteil);
+    const zu = CONFIG.boden.grundZuwachs * CONFIG.boden.wachstum * dt * global * faktor;
     let summe = 0;
     for (let i = 0; i < B.n; i++) {
       if (zu > 0) B.h[i] += zu * B.profil[i] * clamp(1 - B.h[i] / maxV, 0, 1);
@@ -1147,14 +1176,20 @@
     mitte:  { groesse: [1.8, 3.6], tempo: [34, 62], alpha: [0.7, 0.95], wind: 0.8, sway: [5, 11], landet: true, kristall: 0.3, masse: 1.4 },
     vorne:  { groesse: [6, 13], tempo: [50, 82], alpha: [0.85, 1], wind: 1, sway: [8, 16], landet: true, kristall: 1, masse: 2.8 },
   };
-  const FL = { hinten: [], mitte: [], vorne: [] };
+  // Sturmflocken: zusätzliche Ebene, nur während eines Schneesturms
+  EBENEN.sturm = { groesse: [1.4, 3.2], tempo: [70, 120], alpha: [0.6, 0.9], wind: 1.3, sway: [4, 9], landet: true, kristall: 0.15, masse: 1.2 };
+  const FL = { hinten: [], mitte: [], vorne: [], sturm: [] };
+  const FL_ZIEL = { hinten: 0, mitte: 0, vorne: 0, sturm: 0 };      // gewünschte Anzahl je Ebene
+  const FL_NACHSCHUB = { hinten: 0, mitte: 0, vorne: 0, sturm: 0 };
+  const FL_NAMEN = ['hinten', 'mitte', 'vorne', 'sturm'];
+  const SCHNEEFALL = { an: true, anteil: 1 };
 
   function neueFlocke(ebene, oben) {
     const e = EBENEN[ebene];
     const r = rnd(e.groesse[0], e.groesse[1]);
     const t = (r - e.groesse[0]) / (e.groesse[1] - e.groesse[0]);
     const kristall = Math.random() < e.kristall;
-    return {
+    const f = {
       e, r, kristall,
       x: rnd(-20, W + 20), y: oben ? rnd(-70, -10) : rnd(-10, H),
       vy: lerp(e.tempo[0], e.tempo[1], t * 0.6 + Math.random() * 0.4),
@@ -1167,6 +1202,19 @@
       sprite: kristall ? pick(SPR.kristalle) : null,
       schubX: 0, schubY: 0,
     };
+    // Sturmflocken wehen zum Teil von der Seite herein
+    if (ebene === 'sturm' && oben && Math.random() < 0.6) {
+      f.x = WIND.aktuell > 0 ? rnd(-30, -5) : W + rnd(5, 30);
+      f.y = rnd(-10, H * 0.8);
+    }
+    return f;
+  }
+  // Ersetzt eine gelandete oder verschwundene Flocke durch eine neue von oben.
+  // Sind mehr unterwegs als gewünscht (Schneefall aus, Sturm vorbei), entfällt sie einfach. true = entfernt
+  function flockeErsetzen(arr, i, name, ziel) {
+    if (arr.length > ziel) { arr[i] = arr[arr.length - 1]; arr.pop(); return true; }
+    arr[i] = neueFlocke(name, true);
+    return false;
   }
   function flockenAnpassen() {
     const A = W * H, F = CONFIG.flocken;
@@ -1175,14 +1223,21 @@
     const k = (summe > F.maxGesamt ? F.maxGesamt / summe : 1) * (QUALI.stufe >= 2 ? 0.6 : 1);
     for (const name of Object.keys(ziele)) {
       const ziel = Math.round(ziele[name] * k), arr = FL[name];
-      while (arr.length < ziel) arr.push(neueFlocke(name, false));
+      FL_ZIEL[name] = ziel;
+      if (SCHNEEFALL.an) while (arr.length < ziel) arr.push(neueFlocke(name, false));
       if (arr.length > ziel) arr.length = ziel;
     }
   }
   function flockenUpdate(dt) {
     const dampf = Math.exp(-2.5 * dt);
-    for (const name of ['hinten', 'mitte', 'vorne']) {
+    for (const name of FL_NAMEN) {
       const arr = FL[name];
+      const ziel = SCHNEEFALL.an || name === 'sturm' ? FL_ZIEL[name] : 0;
+      // Nachschub von oben (nach dem Einschalten des Schneefalls oder im Sturm), gleichmäßig verteilt
+      if (arr.length < ziel) {
+        FL_NACHSCHUB[name] += ziel * dt / (name === 'sturm' ? 3 : 6);
+        while (FL_NACHSCHUB[name] >= 1 && arr.length < ziel) { arr.push(neueFlocke(name, true)); FL_NACHSCHUB[name]--; }
+      } else FL_NACHSCHUB[name] = 0;
       for (let i = 0; i < arr.length; i++) {
         const f = arr[i];
         f.phase += f.swayF * dt;
@@ -1200,14 +1255,14 @@
         else if (f.x < -30) f.x += W + 60;
         if (f.y < -90) f.y = -90;
         if (f.e.landet && f.x >= 0 && f.x < W) {
-          if (SM.length && smFaengtFlocke(f)) { arr[i] = neueFlocke(name, true); continue; }
+          if (SM.length && smFaengtFlocke(f)) { if (flockeErsetzen(arr, i, name, ziel)) i--; continue; }
           if (f.y + f.r * 0.4 >= oberflaecheY(f.x)) {
             landung(f.x, f.e.masse * (f.r / f.e.groesse[1]));
-            arr[i] = neueFlocke(name, true);
+            if (flockeErsetzen(arr, i, name, ziel)) i--;
             continue;
           }
         }
-        if (f.y - f.r > H) arr[i] = neueFlocke(name, true);
+        if (f.y - f.r > H && flockeErsetzen(arr, i, name, ziel)) i--;
       }
     }
   }
@@ -2321,7 +2376,7 @@
    *  SCHNEESCHIEBER (STRG + Maus)
    * ===================================================================== */
   const MAUS = { x: -9999, y: -9999, bekannt: false };
-  const SCH = { aktiv: false, px: 0, py: 0, vx: 0, vy: 0, winkel: 0, ladung: 0, anzeige: 0, styleEl: null };
+  const SCH = { aktiv: false, dauerhaft: false, px: 0, py: 0, vx: 0, vy: 0, winkel: 0, ladung: 0, anzeige: 0, styleEl: null };
 
   function schieberAn() {
     if (SCH.aktiv || !CONFIG.schieber.aktiv || !laeuft || !sichtbar || videoPause || !MAUS.bekannt) return;
@@ -2329,13 +2384,15 @@
     SCH.px = MAUS.x;
     SCH.py = MAUS.y;
     SCH.vx = SCH.vy = 0;
-    if (CONFIG.schieber.cursorAusblenden && !SCH.styleEl) {
+    // Dauerhaft über das Menü: Mauszeiger bleibt sichtbar, damit die Seite bedienbar bleibt
+    if (CONFIG.schieber.cursorAusblenden && !SCH.dauerhaft && !SCH.styleEl) {
       SCH.styleEl = document.createElement('style');
       SCH.styleEl.textContent = 'html, html * { cursor: none !important; }';
       document.documentElement.appendChild(SCH.styleEl);
     }
   }
-  function schieberAus() {
+  function schieberAus(erzwingen) {
+    if (SCH.dauerhaft && !erzwingen) return;
     SCH.aktiv = false;
     SCH.ladung = 0;
     SCH.anzeige = 0;
@@ -2344,6 +2401,11 @@
 
   function schieberUpdate(dt) {
     if (!SCH.aktiv) return;
+    if (MENUE.ueber) {
+      // über dem Menü ruht der Schieber, sonst würde jeder Klick dort Eiszapfen abschlagen
+      SCH.px = MAUS.x; SCH.py = MAUS.y; SCH.vx = SCH.vy = 0;
+      return;
+    }
     const vx = (MAUS.x - SCH.px) / dt, vy = (MAUS.y - SCH.py) / dt;
     SCH.px = MAUS.x;
     SCH.py = MAUS.y;
@@ -2462,7 +2524,7 @@
   }
 
   function schieberZeichnen() {
-    if (!SCH.aktiv) return;
+    if (!SCH.aktiv || MENUE.ueber) return;
     ctx.save();
     ctx.translate(MAUS.x, MAUS.y);
     ctx.rotate(SCH.winkel);
@@ -2904,16 +2966,21 @@
   /* =====================================================================
    *  HASE
    * ===================================================================== */
-  const HASE = { h: null, naechster: CONFIG.hase.ersterNach, spuren: [] };
+  const HASE = { liste: [], naechster: CONFIG.hase.ersterNach, spuren: [] };
 
   function haseStart() {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const x = dir > 0 ? -30 : W + 30;
-    HASE.h = {
-      dir, x, y: oberflaecheY(x), s: rnd(0.95, 1.15), hop: null, warte: 0.1,
+    // Kommt ein zweiter Hase dazu, bekommt er das andere Fell
+    const schnee = CONFIG.hase.schneehase &&
+      (HASE.liste.length ? !HASE.liste[0].schnee : Math.random() < 0.5);
+    HASE.liste.push({
+      dir, x, schnee, y: oberflaecheY(x), s: rnd(0.95, 1.15), hop: null, warte: 0.1,
       hopsBisPause: rndInt(3, 7), sitzen: 0, sitzZiel: 0, sitzDauer: 0,
       ohr: 0, ohrV: 0, flucht: 0, gesehen: false,
-    };
+    });
+    const iv = CONFIG.hase.intervall;
+    HASE.naechster = Math.random() < CONFIG.hase.paarChance ? rnd(2, 6) : rnd(iv[0], iv[1]);
   }
 
   function haseUpdate(dt) {
@@ -2922,12 +2989,21 @@
       if (HASE.spuren[i].life <= 0) HASE.spuren.splice(i, 1);
     }
     if (!CONFIG.hase.aktiv) return;
-    const h = HASE.h;
-    if (!h) {
+    if (HASE.liste.length < CONFIG.hase.max) {
       HASE.naechster -= dt;
       if (HASE.naechster <= 0) haseStart();
-      return;
     }
+    for (let i = HASE.liste.length - 1; i >= 0; i--) {
+      if (haseBewegen(HASE.liste[i], dt)) {
+        HASE.liste.splice(i, 1);
+        const iv = CONFIG.hase.intervall;
+        HASE.naechster = Math.max(HASE.naechster, rnd(iv[0], iv[1]));
+      }
+    }
+  }
+
+  // Bewegt einen Hasen. Liefert true, sobald er den Bildschirm verlassen hat.
+  function haseBewegen(h, dt) {
     // Gefahr: Schneeschieber oder Schneebälle in der Nähe
     let gefahr = null;
     if (SCH.aktiv && Math.abs(MAUS.x - h.x) < 150 && MAUS.y > H - 200) gefahr = MAUS.x;
@@ -2999,10 +3075,7 @@
         }
       }
     }
-    if ((h.dir > 0 && h.x > W + 40) || (h.dir < 0 && h.x < -40)) {
-      HASE.h = null;
-      HASE.naechster = rnd(CONFIG.hase.intervall[0], CONFIG.hase.intervall[1]);
-    }
+    return (h.dir > 0 && h.x > W + 40) || (h.dir < 0 && h.x < -40);
   }
 
   function spurenZeichnen() {
@@ -3022,13 +3095,18 @@
   }
 
   function haseZeichnen() {
-    const h = HASE.h;
-    if (!h) return;
+    for (const h of HASE.liste) haseEinzelnZeichnen(h);
+  }
+  function haseEinzelnZeichnen(h) {
     const p = h.hop ? Math.min(1, h.hop.t / h.hop.dauer) : 0;
     const luft = h.hop ? Math.sin(Math.PI * p) : 0;
     const sitz = h.sitzen;
     const L = (g, a, s) => lerp(lerp(g, a, luft), s, sitz);
-    const fell = '#9c7b5b', dunkel = '#7a5c40', bauch = '#eadfcd', umriss = 'rgba(55,35,20,0.5)';
+    // Schneehase: weißes Fell mit bläulichem Schatten, damit er auf dem Schnee nicht verschwindet
+    const fell = h.schnee ? '#f7f9fc' : '#9c7b5b';
+    const dunkel = h.schnee ? '#d3dce8' : '#7a5c40';
+    const bauch = h.schnee ? '#ffffff' : '#eadfcd';
+    const umriss = h.schnee ? 'rgba(70,95,130,0.6)' : 'rgba(55,35,20,0.5)';
 
     ctx.save();
     ctx.translate(h.x, h.y + 1.5);
@@ -3100,7 +3178,7 @@
     ctx.arc(kx + 5.4, ky + 0.6 + schnuppern, 0.9, 0, TAU);
     ctx.fill();
     // Blume (Schwanz)
-    ell(L(-12, -12.5, -9), L(-10.5, -11, -6), 2.6, 2.3, 0, '#fbfbfb');
+    ell(L(-12, -12.5, -9), L(-10.5, -11, -6), 2.6, 2.3, 0, h.schnee ? '#ffffff' : '#fbfbfb');
     ctx.restore();
   }
 
@@ -3215,7 +3293,7 @@
   function gefahrNahe(v) {
     if (SCH.aktiv && Math.hypot(MAUS.x - v.x, MAUS.y - v.y) < 140) return true;
     for (const b of BAELLE) if (Math.hypot(b.x - v.x, b.y - v.y) < 100) return true;
-    if (HASE.h && v.platz && v.platz.boden && Math.abs(HASE.h.x - v.x) < 45) return true;
+    if (v.platz && v.platz.boden && HASE.liste.some((h) => Math.abs(h.x - v.x) < 45)) return true;
     if (v.platz && v.platz.boden && RODEL.g && (Math.abs(RODEL.g.x - v.x) < 60 || Math.abs(RODEL.g.sx - v.x) < 60)) return true;
     if (v.platz && v.platz.boden && PING.p && Math.abs(PING.p.x - v.x) < 50) return true;
     return false;
@@ -3591,6 +3669,7 @@
    *  KINDER MIT SCHLITTEN
    * ===================================================================== */
   const RODEL = { g: null, naechster: CONFIG.rodeln.ersterNach };
+  const RODEL_HOPF = 0.36;   // Dauer des Hüpfers auf den Schlitten (s)
   const KIND_FARBEN = [
     { mantel: '#d62828', muetze: '#ffd166', hose: '#2b2d42' },
     { mantel: '#277da1', muetze: '#f94144', hose: '#3d405b' },
@@ -3627,6 +3706,7 @@
     const s = rnd(CONFIG.rodeln.groesse[0], CONFIG.rodeln.groesse[1]);
     RODEL.g = {
       zustand: 'gehen', dir, x, ziel: gipfelSuchen(), sx: x - dir * 32 * s, sv: 0, fahrDir: 1, ende: false,
+      sRicht: dir, k: null, hopT: 0,
       fahrten: rndInt(CONFIG.rodeln.fahrten[0], CONFIG.rodeln.fahrten[1]), t: 0, ph: 0,
       farben: [KIND_FARBEN[a], KIND_FARBEN[b]], s, sturz: 0, sturzT: 0,
     };
@@ -3644,6 +3724,8 @@
       return;
     }
     g.t += dt;
+    const zielRicht = g.zustand === 'gehen' ? g.dir : g.fahrDir;
+    g.sRicht += (zielRicht - g.sRicht) * Math.min(1, dt * 7);
     if (g.zustand === 'gehen') {
       const richtung = Math.sign(g.ziel - g.x) || g.dir;
       g.dir = richtung;
@@ -3655,17 +3737,34 @@
       } else if (Math.abs(g.ziel - g.x) < 3) {
         g.zustand = 'aufsitzen';
         g.t = 0;
-        const dl = hoeheBei(g.x - 90), dr = hoeheBei(g.x + 90);
+        g.hopT = 0;
+        const dl = hoeheBei(g.sx - 90), dr = hoeheBei(g.sx + 90);
         g.fahrDir = dl < dr ? -1 : dl > dr ? 1 : (Math.random() < 0.5 ? -1 : 1);
         const { links, rechts } = rodelBereich();
-        if (g.x - links < 80) g.fahrDir = 1;
-        if (rechts - g.x < 80) g.fahrDir = -1;
-        g.sx0 = g.sx;
+        if (g.sx - links < 80) g.fahrDir = 1;
+        if (rechts - g.sx < 80) g.fahrDir = -1;
+        // Beide Kinder gehen zu ihrem Sitzplatz auf dem Schlitten (vorne/hinten je nach Fahrtrichtung)
+        g.k = [
+          { x: g.x, ziel: g.sx + g.fahrDir * 3 * g.s, dir: g.dir, laeuft: true },
+          { x: g.x - g.dir * 10 * g.s, ziel: g.sx - g.fahrDir * 8 * g.s, dir: g.dir, laeuft: true },
+        ];
       }
     } else if (g.zustand === 'aufsitzen') {
-      const p = Math.min(1, g.t / 0.8);
-      g.sx = lerp(g.sx0, g.x, easeInOut(p));
-      if (p >= 1) {
+      let unterwegs = false;
+      for (const k of g.k) {
+        const d = k.ziel - k.x;
+        if (Math.abs(d) > 0.5) {
+          k.x += Math.sign(d) * Math.min(Math.abs(d), 42 * dt);
+          k.dir = Math.sign(d);
+          unterwegs = true;
+        } else {
+          k.laeuft = false;
+          k.dir = g.fahrDir;
+        }
+      }
+      if (unterwegs) g.ph += dt * 9;
+      else g.hopT += dt;              // beide da: gemeinsam auf den Schlitten hüpfen
+      if (g.hopT >= RODEL_HOPF) {
         g.zustand = 'fahren';
         g.t = 0;
         g.sv = g.fahrDir * 75;
@@ -3862,7 +3961,10 @@
     const g = RODEL.g;
     if (!g) return;
     const sy = oberflaecheY(g.sx);
-    const sitzen = g.zustand === 'fahren' || (g.zustand === 'aufsitzen' && g.t > 0.55) || (g.zustand === 'absteigen' && !g.sturz && g.t < 0.3);
+    const auf = g.zustand === 'aufsitzen';
+    const hopP = auf ? clamp(g.hopT / RODEL_HOPF, 0, 1) : 0;
+    const hopY = Math.sin(Math.PI * hopP) * 7;   // Hüpfhöhe in lokalen Einheiten
+    const sitzen = g.zustand === 'fahren' || (auf && hopP >= 0.5) || (g.zustand === 'absteigen' && !g.sturz && g.t < 0.3);
     const sw = hangWinkel(g.sx);
     // Seil beim Ziehen
     if (g.zustand === 'gehen') {
@@ -3877,26 +3979,29 @@
     }
     // hinteres Kind beim Gehen
     if (!sitzen) {
-      const k2x = g.zustand === 'gehen' ? g.x - g.dir * 10 * g.s : g.sx - g.fahrDir * 16 * g.s;
+      const k2x = g.zustand === 'gehen' ? g.x - g.dir * 10 * g.s : auf ? g.k[1].x : g.sx - g.fahrDir * 16 * g.s;
+      const k2dir = g.zustand === 'gehen' ? g.dir : auf ? g.k[1].dir : g.fahrDir;
+      const k2pose = g.zustand === 'gehen' || (auf && g.k[1].laeuft) ? 'gehen' : 'stehen';
       ctx.save();
-      ctx.translate(k2x, oberflaecheY(k2x) - 1.5);
+      ctx.translate(k2x, oberflaecheY(k2x) - 1.5 - hopY * g.s);
       if (g.sturz && g.zustand === 'absteigen') {
         ctx.translate(g.fahrDir * 26 * g.s, 1.5);
         const p = Math.min(1, g.t / 0.4);
         ctx.rotate(g.fahrDir * lerp(0, 1.4, p) * (g.t < 1 ? 1 : lerp(1, 0, (g.t - 1) / 0.4)));
       }
-      ctx.scale((g.zustand === 'gehen' ? g.dir : g.fahrDir) * g.s * 0.95, g.s * 0.95);
-      kindStehend(g.farben[1], g.zustand === 'gehen' ? 'gehen' : 'stehen', g.ph + 1.3);
+      ctx.scale(k2dir * g.s * 0.95, g.s * 0.95);
+      kindStehend(g.farben[1], k2pose, g.ph + 1.3);
       ctx.restore();
     }
     // Schlitten (mit sitzenden Kindern)
     ctx.save();
     ctx.translate(g.sx, sy + 1);
     ctx.rotate(sw);
-    ctx.scale((sitzen ? g.fahrDir : g.dir) * g.s, g.s);
+    ctx.scale(g.sRicht * g.s, g.s);
     rodelZeichnenLokal();
     if (sitzen) {
       const jubeln = g.zustand === 'fahren' && Math.abs(g.sv) > 110;
+      ctx.translate(0, -hopY);
       ctx.save();
       ctx.translate(-8, -9);
       kindSitzend(g.farben[1], jubeln);
@@ -3909,11 +4014,13 @@
     ctx.restore();
     // vorderes Kind
     if (!sitzen) {
-      const kx = g.zustand === 'gehen' ? g.x : g.sx + g.fahrDir * 14 * g.s;
+      const kx = g.zustand === 'gehen' ? g.x : auf ? g.k[0].x : g.sx + g.fahrDir * 14 * g.s;
+      const kdir = g.zustand === 'gehen' ? g.dir : auf ? g.k[0].dir : g.fahrDir;
+      const kpose = g.zustand === 'gehen' ? 'ziehen' : auf && g.k[0].laeuft ? 'gehen' : 'stehen';
       ctx.save();
-      ctx.translate(kx, oberflaecheY(kx) - 1.5);
-      ctx.scale((g.zustand === 'gehen' ? g.dir : g.fahrDir) * g.s, g.s);
-      kindStehend(g.farben[0], g.zustand === 'gehen' ? 'ziehen' : 'stehen', g.ph);
+      ctx.translate(kx, oberflaecheY(kx) - 1.5 - hopY * g.s);
+      ctx.scale(kdir * g.s, g.s);
+      kindStehend(g.farben[0], kpose, g.ph);
       ctx.restore();
     }
   }
@@ -4144,9 +4251,322 @@
   }
 
   /* =====================================================================
+   *  SCHNEESTURM, SCHNEEFALL, VORSPULEN
+   * ===================================================================== */
+  const STURM = { bis: 0, anteil: 0, wind: 0 };
+  const VORSPUL = { an: false };
+
+  // Läuft schon ein Sturm, wird er beendet (klingt sanft aus), sonst gestartet
+  function sturmUmschalten() {
+    if (!CONFIG.sturm.aktiv || !laeuft) return;
+    if (STURM.bis > simZeit) { STURM.bis = simZeit; return; }
+    if (STURM.anteil < 0.05) STURM.wind = (Math.sign(WIND.aktuell) || 1) * CONFIG.sturm.wind;
+    STURM.bis = simZeit + CONFIG.sturm.dauer;
+    kommentar(['Huiii, ein Sturm!', 'Festhalten!', 'Brrr!']);
+  }
+  function schneefallUmschalten() {
+    SCHNEEFALL.an = !SCHNEEFALL.an;
+    gmSet('schneefall', SCHNEEFALL.an);
+  }
+  // Ein fertiger Schneemann sagt etwas
+  function kommentar(texte) {
+    const fertige = SM.filter((sm) => sm.fertig);
+    if (fertige.length) blase(pick(texte), smKopfAnker(pick(fertige)), 2);
+  }
+
+  function wetterUpdate(dt) {
+    STURM.anteil += ((simZeit < STURM.bis ? 1 : 0) - STURM.anteil) * (1 - Math.exp(-dt / 1.8));
+    if (STURM.anteil < 0.002) STURM.anteil = 0;
+    FL_ZIEL.sturm = Math.min(350, Math.round(W * H * CONFIG.sturm.dichte * STURM.anteil * (QUALI.stufe >= 2 ? 0.6 : 1)));
+    SCHNEEFALL.anteil += ((SCHNEEFALL.an ? 1 : 0) - SCHNEEFALL.anteil) * (1 - Math.exp(-dt / 4));
+  }
+  function sturmDunstZeichnen() {
+    if (STURM.anteil < 0.01) return;
+    ctx.fillStyle = 'rgba(232,240,250,' + (0.1 * STURM.anteil).toFixed(3) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  /* =====================================================================
+   *  NACHT: STERNE, MOND, POLARLICHT, STERNSCHNUPPEN
+   * ===================================================================== */
+  const NACHT = {
+    an: false, anteil: 0, sterne: [], verlauf: null, verlaufH: 0,
+    mond: null, sternSpr: null, polarSpr: null,
+    polar: null, polarZeit: -1, naechstesPolar: 0, schnuppen: [], naechsteSchnuppe: 0,
+  };
+
+  // Polarlicht: Auflösung des Zwischenspeichers und zwei Vorhänge (Höhe, Länge der Strahlen, Helligkeit)
+  const POLAR_S = 4;
+  const POLAR_LAGEN = [
+    { y: 0.23, h: 170, a: 1, k: 0 },
+    { y: 0.14, h: 120, a: 0.5, k: 3.7 },
+  ];
+
+  function nachtSprites() {
+    // weicher Lichtpunkt für Sterne und den Kopf der Sternschnuppe
+    const s = makeCanvas(32, 32), g = s.getContext('2d');
+    const rg = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+    rg.addColorStop(0, 'rgba(255,255,255,1)');
+    rg.addColorStop(0.18, 'rgba(235,242,255,0.85)');
+    rg.addColorStop(0.45, 'rgba(180,205,255,0.22)');
+    rg.addColorStop(1, 'rgba(180,205,255,0)');
+    g.fillStyle = rg;
+    g.fillRect(0, 0, 32, 32);
+    NACHT.sternSpr = s;
+
+    // goldener Lichtpunkt für Sternschnuppen und ihre Funken
+    const gs = makeCanvas(32, 32), gg = gs.getContext('2d');
+    const gr = gg.createRadialGradient(16, 16, 0, 16, 16, 16);
+    gr.addColorStop(0, 'rgba(255,253,235,1)');
+    gr.addColorStop(0.2, 'rgba(255,224,120,0.9)');
+    gr.addColorStop(0.5, 'rgba(255,184,60,0.28)');
+    gr.addColorStop(1, 'rgba(255,170,40,0)');
+    gg.fillStyle = gr;
+    gg.fillRect(0, 0, 32, 32);
+    NACHT.goldSpr = gs;
+
+    // Polarlicht: ein Strahl. Unten eine helle, fast weißgrüne Kante, darüber kräftiges Grün,
+    // nach oben über Türkis in Violett und Rosa auslaufend
+    const p = makeCanvas(1, 256), pg = p.getContext('2d');
+    const lg = pg.createLinearGradient(0, 0, 0, 256);
+    lg.addColorStop(0, 'rgba(200,70,190,0)');
+    lg.addColorStop(0.18, 'rgba(170,80,220,0.16)');
+    lg.addColorStop(0.42, 'rgba(70,200,190,0.32)');
+    lg.addColorStop(0.7, 'rgba(60,235,140,0.62)');
+    lg.addColorStop(0.92, 'rgba(120,255,170,0.95)');
+    lg.addColorStop(0.965, 'rgba(215,255,225,1)');
+    lg.addColorStop(1, 'rgba(160,255,190,0)');
+    pg.fillStyle = lg;
+    pg.fillRect(0, 0, 1, 256);
+    NACHT.polarSpr = p;
+
+    // Mondsichel mit Lichthof, doppelt aufgelöst
+    const m = makeCanvas(320, 320), mg = m.getContext('2d');
+    mg.scale(2, 2);
+    const hof = mg.createRadialGradient(80, 80, 16, 80, 80, 80);
+    hof.addColorStop(0, 'rgba(255,248,220,0.32)');
+    hof.addColorStop(1, 'rgba(255,248,220,0)');
+    mg.fillStyle = hof;
+    mg.fillRect(0, 0, 160, 160);
+    const k = makeCanvas(320, 320), kg = k.getContext('2d');
+    kg.scale(2, 2);
+    kg.fillStyle = '#fff4d2';
+    kg.beginPath();
+    kg.arc(80, 80, 22, 0, TAU);
+    kg.fill();
+    kg.fillStyle = 'rgba(214,198,150,0.55)';
+    for (const [x, y, r] of [[70, 74, 4], [74, 90, 3], [64, 86, 2.2], [78, 66, 2]]) {
+      kg.beginPath();
+      kg.arc(x, y, r, 0, TAU);
+      kg.fill();
+    }
+    kg.globalCompositeOperation = 'destination-out';
+    kg.beginPath();
+    kg.arc(92, 72, 20, 0, TAU);
+    kg.fill();
+    mg.setTransform(1, 0, 0, 1, 0, 0);
+    mg.drawImage(k, 0, 0);
+    NACHT.mond = m;
+  }
+
+  function nachtInit() {
+    NACHT.sterne.length = 0;
+    NACHT.verlauf = null;
+    if (!CONFIG.nacht.aktiv) return;
+    if (!NACHT.sternSpr) nachtSprites();
+    // Polarlicht wird in Viertelauflösung gezeichnet und weich hochskaliert, dazu ein noch kleinerer Schein
+    NACHT.polarC = makeCanvas(Math.ceil(W / POLAR_S), Math.ceil(H * 0.5 / POLAR_S));
+    NACHT.polarG = NACHT.polarC.getContext('2d');
+    NACHT.scheinC = makeCanvas(Math.ceil(NACHT.polarC.width / 4), Math.ceil(NACHT.polarC.height / 4));
+    NACHT.scheinG = NACHT.scheinC.getContext('2d');
+    const hh = H * 0.45, n = Math.min(260, Math.round(W * hh * 0.00022));
+    for (let i = 0; i < n; i++) {
+      const y = Math.pow(Math.random(), 1.4) * hh;   // oben dichter
+      NACHT.sterne.push({
+        x: rnd(0, W), y, r: Math.random() < 0.12 ? rnd(1.6, 2.6) : rnd(0.5, 1.3),
+        ph: rnd(0, TAU), f: rnd(0.8, 3), hell: 1 - (y / hh) * 0.7,
+      });
+    }
+  }
+
+  function nachtUmschalten() {
+    NACHT.an = !NACHT.an;
+    gmSet('nacht', NACHT.an);
+    if (NACHT.an) {
+      NACHT.naechstesPolar = rnd(6, 15);
+      NACHT.naechsteSchnuppe = rnd(2, 5);
+    }
+  }
+
+  function nachtUpdate(dt) {
+    NACHT.anteil += ((NACHT.an ? 1 : 0) - NACHT.anteil) * (1 - Math.exp(-dt / 0.9));
+    if (!NACHT.an && NACHT.anteil < 0.004) { NACHT.anteil = 0; NACHT.polar = null; NACHT.schnuppen.length = 0; return; }
+    if (NACHT.polar && simZeit > NACHT.polar.start + NACHT.polar.dauer) NACHT.polar = null;
+    if (!NACHT.polar && CONFIG.nacht.polarlicht && NACHT.an) {
+      NACHT.naechstesPolar -= dt;
+      if (NACHT.naechstesPolar <= 0) {
+        NACHT.polar = { start: simZeit, dauer: rnd(30, 50), seed: rnd(0, 100) };
+        NACHT.naechstesPolar = rnd(40, 90);
+        if (Math.random() < 0.6) kommentar(['Oh, Polarlicht!', 'Schau mal, da oben!', 'Wie schön!']);
+      }
+    }
+    for (let i = NACHT.schnuppen.length - 1; i >= 0; i--) {
+      const s = NACHT.schnuppen[i];
+      s.t += dt;
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      // goldene Funken rieseln aus dem Kopf und verglühen
+      if (s.t < s.dauer) {
+        s.fz += dt * 70;
+        while (s.fz > 1) {
+          s.fz -= 1;
+          s.funken.push({ x: s.x + rnd(-2, 2), y: s.y + rnd(-2, 2), vx: s.vx * 0.06 + rnd(-14, 14), vy: s.vy * 0.06 + rnd(-8, 16), t: 0, life: rnd(0.4, 1), r: rnd(0.7, 1.7), ph: rnd(0, TAU) });
+        }
+      }
+      for (let j = s.funken.length - 1; j >= 0; j--) {
+        const f = s.funken[j];
+        f.t += dt;
+        f.x += f.vx * dt;
+        f.y += f.vy * dt;
+        f.vy += 22 * dt;
+        if (f.t > f.life) { s.funken[j] = s.funken[s.funken.length - 1]; s.funken.pop(); }
+      }
+      if (s.t > s.dauer && !s.funken.length) NACHT.schnuppen.splice(i, 1);
+    }
+    if (CONFIG.nacht.sternschnuppen && NACHT.an) {
+      NACHT.naechsteSchnuppe -= dt;
+      if (NACHT.naechsteSchnuppe <= 0) {
+        const dir = Math.random() < 0.5 ? 1 : -1, v = rnd(480, 720), w = rnd(0.3, 0.6);
+        NACHT.schnuppen.push({ x: rnd(W * 0.15, W * 0.85), y: rnd(H * 0.03, H * 0.22), vx: dir * v * Math.cos(w), vy: v * Math.sin(w), t: 0, dauer: rnd(0.8, 1.3), fz: 0, funken: [] });
+        NACHT.naechsteSchnuppe = rnd(6, 16);
+        if (Math.random() < 0.35) kommentar(['Eine Sternschnuppe!', 'Wünsch dir was!']);
+      }
+    }
+  }
+
+  // Vorhänge aus einzelnen Strahlen. Wo der Vorhang eine Falte wirft (steile Basislinie),
+  // sieht man ihn von der Seite und er leuchtet heller. Strahlen flackern und wandern seitlich.
+  function polarlichtMalen(pl) {
+    const pc = NACHT.polarC, pg = NACHT.polarG, pw = pc.width, z = simZeit, S = POLAR_S;
+    pg.clearRect(0, 0, pw, pc.height);
+    for (const lage of POLAR_LAGEN) {
+      const sd = pl.seed + lage.k;
+      let vorher = null;
+      for (let i = 0; i < pw; i++) {
+        const x = i * S;
+        const ex = 0.5 + 0.5 * Math.sin(x * 0.0028 + z * 0.04 + sd);
+        const e3 = ex * ex * ex;
+        if (e3 < 0.02) { vorher = null; continue; }
+        const basis = H * lage.y + 32 * Math.sin(x * 0.0039 + z * 0.11 + sd) + 14 * Math.sin(x * 0.011 - z * 0.23 + sd * 1.7);
+        const falte = vorher === null ? 1 : 1 + Math.min(1.6, Math.abs(basis - vorher) / S * 2.2);
+        vorher = basis;
+        const strahl = 0.45 + 0.3 * Math.sin(x * 0.09 + z * 0.9 + 2 * Math.sin(x * 0.021 + z * 0.3)) + 0.25 * Math.sin(x * 0.23 - z * 1.7);
+        const al = e3 * strahl * falte * lage.a;
+        if (al < 0.02) continue;
+        const hoehe = lage.h * (0.75 + 0.25 * Math.sin(x * 0.031 + z * 0.5 + sd) + 0.12 * Math.sin(x * 0.13 + z * 1.3));
+        pg.globalAlpha = Math.min(1, al);
+        pg.drawImage(NACHT.polarSpr, i, (basis - hoehe) / S, 1, hoehe / S);
+      }
+    }
+    pg.globalAlpha = 1;
+    const sc = NACHT.scheinC;
+    NACHT.scheinG.clearRect(0, 0, sc.width, sc.height);
+    NACHT.scheinG.drawImage(pc, 0, 0, sc.width, sc.height);
+  }
+
+  // Wird nach der Szene gezeichnet: erst die Szene bläulich abdunkeln, dann den Himmel
+  // mit 'destination-over' dahinter legen. Die Website selbst wird nicht eingefärbt.
+  function nachtZeichnen() {
+    const a = NACHT.anteil;
+    if (a < 0.004 || !NACHT.sternSpr) return;
+    const hh = H * 0.5;
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.globalAlpha = a * CONFIG.nacht.abdunkeln;
+    ctx.fillStyle = '#14245a';
+    ctx.fillRect(0, 0, W, H);
+
+    // ab hier unter die Szene, deshalb von vorne nach hinten
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.lineCap = 'round';
+    for (const s of NACHT.schnuppen) {
+      const kopf = Math.sin(Math.PI * Math.min(1, s.t / s.dauer));
+      if (kopf > 0.01) {
+        // Kopf, heller Kern des Schweifs, breiter warmer Schein (vorne nach hinten)
+        const lang = Math.min(0.22, s.t), lx = s.x - s.vx * lang, ly = s.y - s.vy * lang;
+        ctx.globalAlpha = a * kopf;
+        ctx.drawImage(NACHT.goldSpr, s.x - 12, s.y - 12, 24, 24);
+        const kern = ctx.createLinearGradient(s.x, s.y, lx, ly);
+        kern.addColorStop(0, 'rgba(255,250,220,1)');
+        kern.addColorStop(0.3, 'rgba(255,214,102,0.7)');
+        kern.addColorStop(1, 'rgba(255,170,50,0)');
+        ctx.strokeStyle = kern;
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(s.x, s.y);
+        ctx.lineTo(lx, ly);
+        ctx.stroke();
+        const schein = ctx.createLinearGradient(s.x, s.y, lx, ly);
+        schein.addColorStop(0, 'rgba(255,214,110,0.45)');
+        schein.addColorStop(1, 'rgba(255,160,40,0)');
+        ctx.strokeStyle = schein;
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+      for (const f of s.funken) {
+        const l = 1 - f.t / f.life, rr = f.r * (0.5 + 0.5 * l);
+        ctx.globalAlpha = a * l * (0.6 + 0.4 * Math.sin(f.t * 25 + f.ph));
+        ctx.drawImage(NACHT.goldSpr, f.x - rr * 3, f.y - rr * 3, rr * 6, rr * 6);
+      }
+    }
+
+    ctx.globalAlpha = a;
+    ctx.drawImage(NACHT.mond, W * 0.17 - 80, H * 0.11 - 80, 160, 160);
+
+    ctx.fillStyle = '#fff';
+    for (const s of NACHT.sterne) {
+      ctx.globalAlpha = a * s.hell * (0.6 + 0.4 * Math.sin(simZeit * s.f + s.ph));
+      if (s.r < 1.4) ctx.fillRect(s.x, s.y, s.r, s.r);
+      else ctx.drawImage(NACHT.sternSpr, s.x - s.r * 4, s.y - s.r * 4, s.r * 8, s.r * 8);
+    }
+
+    const pl = NACHT.polar;
+    if (pl && NACHT.polarC) {
+      const t = simZeit - pl.start, h = clamp(Math.min(t, pl.dauer - t) / 6, 0, 1);
+      const huelle = h * h * (3 - 2 * h);
+      if (huelle > 0) {
+        // bewegt sich langsam: 30 Mal pro Sekunde neu malen reicht
+        if (simZeit - NACHT.polarZeit > 0.03 || simZeit < NACHT.polarZeit) { NACHT.polarZeit = simZeit; polarlichtMalen(pl); }
+        const pc = NACHT.polarC, bw = pc.width * POLAR_S, bh = pc.height * POLAR_S;
+        ctx.imageSmoothingEnabled = true;
+        ctx.globalAlpha = a * huelle * 0.8;
+        ctx.drawImage(pc, 0, 0, bw, bh);
+        // weicher Schein dahinter, etwas größer, damit der Himmel um das Licht mitleuchtet
+        ctx.globalAlpha = a * huelle * 0.45;
+        ctx.drawImage(NACHT.scheinC, -24, -12, bw + 48, bh + 24);
+      }
+    }
+
+    if (!NACHT.verlauf || NACHT.verlaufH !== hh) {
+      const g = ctx.createLinearGradient(0, 0, 0, hh);
+      g.addColorStop(0, 'rgb(5,10,30)');
+      g.addColorStop(0.5, 'rgba(10,22,58,0.7)');
+      g.addColorStop(1, 'rgba(16,32,76,0)');
+      NACHT.verlauf = g;
+      NACHT.verlaufH = hh;
+    }
+    ctx.globalAlpha = a * CONFIG.nacht.himmel;
+    ctx.fillStyle = NACHT.verlauf;
+    ctx.fillRect(0, 0, W, hh);
+    ctx.restore();
+  }
+
+  /* =====================================================================
    *  HAUPTSCHLEIFE
    * ===================================================================== */
   function update(dt) {
+    wetterUpdate(dt);
+    nachtUpdate(dt);
     windUpdate(dt);
     bodenUpdate(dt);
     eisUpdate(dt);
@@ -4176,6 +4596,7 @@
     partikelZeichnen(true);
     eisRender();
     flockenZeichnen(FL.mitte);
+    flockenZeichnen(FL.sturm);
     tannenRender();
     schilderRender();
     for (const g of GESCHENKE) geschenkZeichnen(g);
@@ -4189,6 +4610,8 @@
     baelleZeichnen();
     partikelZeichnen(false);
     flockenZeichnen(FL.vorne);
+    nachtZeichnen();
+    sturmDunstZeichnen();
     blasenZeichnen();
     schieberZeichnen();
   }
@@ -4268,6 +4691,7 @@
     eisInit();
     tannenInit();
     schilderInit();
+    nachtInit();
     flockenAnpassen();
     for (let i = SM.length - 1; i >= 0; i--) {
       if (SM[i].x > W - TANNEN.randR - 30 || SM[i].x < TANNEN.randL + 30) SM.splice(i, 1);
@@ -4275,7 +4699,7 @@
   }
   function onResize() {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (canvas) groesseAnpassen(); }, 150);
+    resizeTimer = setTimeout(() => { if (canvas) groesseAnpassen(); if (MENUE.host) menuePlatzieren(); }, 150);
   }
 
   function zustandZuruecksetzen() {
@@ -4291,14 +4715,17 @@
     BL.length = 0;
     E.fallend.length = 0;
     E.tropfen.length = 0;
-    FL.hinten.length = FL.mitte.length = FL.vorne.length = 0;
+    FL.hinten.length = FL.mitte.length = FL.vorne.length = FL.sturm.length = 0;
+    STURM.bis = STURM.anteil = 0;
+    NACHT.polar = null;
+    NACHT.schnuppen.length = 0;
     SL.aktiv = null;
     SL.naechster = CONFIG.schlitten.ersterNach;
     smNaechster = CONFIG.schneemann.ersterNach;
     SB.aktiv = false;
     SB.naechste = rnd(CONFIG.schneeball.intervall[0], CONFIG.schneeball.intervall[1]);
     WIND.boeen = [];
-    HASE.h = null;
+    HASE.liste.length = 0;
     HASE.spuren.length = 0;
     HASE.naechster = CONFIG.hase.ersterNach;
     ROT.liste.length = 0;
@@ -4315,6 +4742,12 @@
     laeuft = true;
     sichtbar = !(CONFIG.esc.merken !== 'nie' && gmGet(escSchluessel(), false));
     videoPause = false;
+    NACHT.an = CONFIG.nacht.aktiv && gmGet('nacht', false);
+    NACHT.anteil = NACHT.an ? 1 : 0;
+    NACHT.naechstesPolar = rnd(15, 40);
+    NACHT.naechsteSchnuppe = rnd(4, 10);
+    SCHNEEFALL.an = gmGet('schneefall', true);
+    SCHNEEFALL.anteil = SCHNEEFALL.an ? 1 : 0;
     spritesErzeugen();
     canvas = document.createElement('canvas');
     canvas.id = 'tm-winterwunderland';
@@ -4331,10 +4764,18 @@
     window.addEventListener('resize', onResize);
     scrollPositionenMerken();
     rafId = null;
+    menueBauen();
     sichtbarkeitAnwenden(true);
     videoTimer = setInterval(videoPruefen, 1000);
     // manche Single-Page-Apps entfernen fremde Elemente: Canvas bei Bedarf wieder einhängen
-    wachTimer = setInterval(() => { if (canvas && !canvas.isConnected) document.documentElement.appendChild(canvas); }, 2000);
+    // Außerdem Eingaben erneut anmelden (siehe eingabenAnmelden) und neue iframes einbinden.
+    wachTimer = setInterval(() => {
+      if (canvas && !canvas.isConnected && document.documentElement) document.documentElement.appendChild(canvas);
+      if (MENUE.host && !MENUE.host.isConnected && document.documentElement) document.documentElement.appendChild(MENUE.host);
+      if (MENUE.offen) menueAktualisieren();
+      eingabenAnmelden();
+      rahmenAnmelden();
+    }, 2000);
   }
 
   function stoppen() {
@@ -4345,7 +4786,9 @@
     clearInterval(wachTimer);
     clearInterval(videoTimer);
     window.removeEventListener('resize', onResize);
-    schieberAus();
+    schieberAus(true);
+    VORSPUL.an = false;
+    menueEntfernen();
     if (canvas) canvas.remove();
     canvas = null;
     ctx = null;
@@ -4360,6 +4803,10 @@
   function sichtbarkeitAnwenden(sofort) {
     if (!laeuft || !canvas) return;
     clearTimeout(ausblendTimer);
+    if (MENUE.host) {
+      MENUE.host.style.display = videoPause ? 'none' : 'block';   // bei ESC bleibt das Menü, damit man zurückfindet
+      menueAktualisieren();
+    }
     if (sichtbar && !videoPause) {
       canvas.style.display = 'block';
       requestAnimationFrame(() => { if (canvas) canvas.style.opacity = '1'; });
@@ -4368,7 +4815,8 @@
         rafId = requestAnimationFrame(frame);
       }
     } else {
-      schieberAus();
+      schieberAus(true);
+      VORSPUL.an = false;
       canvas.style.opacity = '0';
       const aus = () => {
         cancelAnimationFrame(rafId);
@@ -4449,12 +4897,273 @@
   }
 
   /* =====================================================================
+   *  RADIALMENÜ
+   * ===================================================================== */
+  const MENUE = { host: null, knopf: null, label: null, punkte: [], offen: false, ueber: false, zuTimer: null, pos: null, zug: null };
+  const MENUE_R = 82, MENUE_RAND = 80, MENUE_KNOPF = 40, MENUE_PUNKT = 32;
+
+  // Icons als Daten, nicht als HTML-Text: Seiten mit Trusted Types verbieten innerHTML
+  const IC = {
+    auge: [['path', { d: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z' }], ['circle', { cx: 12, cy: 12, r: 3 }]],
+    wolke: [['path', { d: 'M7 14a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 7a3.5 3.5 0 0 1 .5 7z' }],
+      ['path', { d: 'M8 18h.01M12 20h.01M16 18h.01M10 22.5h.01M14 22.5h.01', 'stroke-width': 2.6 }]],
+    sturm: [['path', { d: 'M3 8h10a3 3 0 1 0-3-3' }], ['path', { d: 'M3 12h15a3 3 0 1 1-3 3' }], ['path', { d: 'M3 16h6' }],
+      ['path', { d: 'M20 5h.01M21 20h.01', 'stroke-width': 2.6 }]],
+    vorspulen: [['path', { d: 'M4 6l7 6-7 6zM13 6l7 6-7 6z', fill: 'currentColor' }]],
+    schieber: [['path', { d: 'M4 4l8.5 8.5M2.5 5.5l3-3' }], ['path', { d: 'M9.5 15.5l6-6 4.5 4.5q0 6-6 6z' }]],
+    mond: [['path', { d: 'M20 14.5A8.5 8.5 0 1 1 9.5 4a6.8 6.8 0 0 0 10.5 10.5z' }], ['path', { d: 'M17 2.5v3M15.5 4h3' }]],
+    sonne: [['circle', { cx: 12, cy: 12, r: 4 }],
+      ['path', { d: 'M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8' }]],
+    zurueck: [['path', { d: 'M4.5 12a7.5 7.5 0 1 0 2.2-5.3' }], ['path', { d: 'M4 3.5V8h4.5' }]],
+  };
+  IC.augeZu = [...IC.auge, ['path', { d: 'M4 20L20 4' }]];
+  IC.wolkeZu = [...IC.wolke, ['path', { d: 'M3 21L21 3' }]];
+  IC.flocke = (() => {
+    let d = '';
+    for (let k = 0; k < 6; k++) {
+      const a = k * Math.PI / 3 - Math.PI / 2;
+      const P = (r, w = 0) => (12 + Math.cos(a + w) * r).toFixed(1) + ' ' + (12 + Math.sin(a + w) * r).toFixed(1);
+      d += 'M12 12L' + P(10) + 'M' + P(8.2, -0.45) + 'L' + P(6) + 'L' + P(8.2, 0.45);
+    }
+    return [['path', { d }]];
+  })();
+
+  function svgBauen(teile) {
+    const NS = 'http://www.w3.org/2000/svg';
+    const s = document.createElementNS(NS, 'svg');
+    const grund = { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+    for (const k in grund) s.setAttribute(k, grund[k]);
+    for (const [tag, attr] of teile) {
+      const el = document.createElementNS(NS, tag);
+      for (const k in attr) el.setAttribute(k, attr[k]);
+      s.appendChild(el);
+    }
+    return s;
+  }
+
+  const MENUE_EINTRAEGE = [
+    { icon: () => (sichtbar ? IC.auge : IC.augeZu), text: () => (sichtbar ? 'Overlay ausblenden' : 'Overlay einblenden'),
+      an: () => !sichtbar, klick: () => anzeigen(!sichtbar) },
+    { icon: () => (SCHNEEFALL.an ? IC.wolke : IC.wolkeZu), text: () => (SCHNEEFALL.an ? 'Schneefall stoppen' : 'Schneefall starten'),
+      an: () => !SCHNEEFALL.an, klick: schneefallUmschalten },
+    { wenn: () => CONFIG.sturm.aktiv, icon: () => IC.sturm, text: () => (STURM.bis > simZeit ? 'Schneesturm beenden' : 'Schneesturm'), an: () => STURM.bis > simZeit, klick: sturmUmschalten },
+    { wenn: () => CONFIG.boden.aktiv, icon: () => IC.vorspulen, text: () => 'Gedrückt halten: Schnee wächst schneller', halten: true },
+    { wenn: () => CONFIG.schieber.aktiv, icon: () => IC.schieber, text: () => (SCH.dauerhaft ? 'Schneeschieber aus' : 'Schneeschieber an'),
+      an: () => SCH.dauerhaft, klick: () => { SCH.dauerhaft = !SCH.dauerhaft; if (SCH.dauerhaft) schieberAn(); else schieberAus(true); } },
+    { wenn: () => CONFIG.nacht.aktiv, icon: () => (NACHT.an ? IC.sonne : IC.mond), text: () => (NACHT.an ? 'Tag' : 'Nacht'),
+      an: () => NACHT.an, klick: nachtUmschalten },
+    { icon: () => IC.zurueck, text: () => 'Szene zurücksetzen', klick: szeneZuruecksetzen },
+  ];
+
+  const MENUE_CSS = `
+    :host { all: initial; }
+    .knopf, .punkt {
+      position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box;
+      margin: 0; padding: 0; border-radius: 50%; border: 1px solid rgba(255,255,255,0.4);
+      background: rgba(16,30,54,0.72); color: #eaf4ff; cursor: pointer; outline: none;
+      backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 2px 10px rgba(0,0,0,0.28);
+      -webkit-tap-highlight-color: transparent; user-select: none; touch-action: none;
+    }
+    .knopf { left: 0; top: 0; width: ${MENUE_KNOPF}px; height: ${MENUE_KNOPF}px; z-index: 2; cursor: grab;
+      opacity: var(--ruhe); transition: opacity .3s, transform .3s, background .2s; }
+    .knopf svg { width: 24px; height: 24px; transition: transform .7s cubic-bezier(.3,1.3,.5,1); }
+    :host(.offen) .knopf { opacity: 1; }
+    :host(.offen) .knopf svg { transform: rotate(60deg); }
+    :host(.ziehen) .knopf { opacity: 1; cursor: grabbing; transform: scale(1.1); }
+    .punkt { left: ${(MENUE_KNOPF - MENUE_PUNKT) / 2}px; top: ${(MENUE_KNOPF - MENUE_PUNKT) / 2}px;
+      width: ${MENUE_PUNKT}px; height: ${MENUE_PUNKT}px; z-index: 1; opacity: 0; pointer-events: none;
+      transform: scale(.3); transition: transform .28s cubic-bezier(.3,1.5,.5,1), opacity .18s, background .2s; }
+    .punkt svg { width: 18px; height: 18px; }
+    :host(.offen) .punkt { opacity: 1; pointer-events: auto; transform: translate(var(--x), var(--y));
+      transition-delay: calc(var(--i) * 25ms); }
+    :host(.offen) .punkt:hover { transform: translate(var(--x), var(--y)) scale(1.15); transition-delay: 0s; background: rgba(38,66,108,0.92); }
+    .punkt.an { background: rgba(66,134,212,0.9); border-color: rgba(205,232,255,0.85); }
+    :host(.offen) .punkt.an:hover { background: rgba(84,152,228,0.95); }
+    .punkt.halten { animation: puls .45s infinite alternate; }
+    @keyframes puls { from { box-shadow: 0 0 0 0 rgba(130,195,255,0.5); } to { box-shadow: 0 0 0 7px rgba(130,195,255,0); } }
+    .feld { position: absolute; left: ${MENUE_KNOPF / 2}px; top: ${MENUE_KNOPF / 2}px; width: 0; height: 0;
+      border-radius: 50%; pointer-events: none; }
+    :host(.offen) .feld { left: ${MENUE_KNOPF / 2 - MENUE_R - 40}px; top: ${MENUE_KNOPF / 2 - MENUE_R - 40}px;
+      width: ${2 * MENUE_R + 80}px; height: ${2 * MENUE_R + 80}px; pointer-events: auto; }
+    .label { position: absolute; left: ${MENUE_KNOPF / 2}px; top: ${MENUE_KNOPF / 2}px; z-index: 3; white-space: nowrap;
+      transform: translate(-50%, -50%) translate(var(--x), var(--y)); padding: 4px 9px; border-radius: 7px;
+      background: rgba(16,30,54,0.88); color: #fff; font: 600 12px system-ui, -apple-system, "Segoe UI", sans-serif;
+      opacity: 0; pointer-events: none; transition: opacity .15s; box-shadow: 0 2px 8px rgba(0,0,0,0.25); }
+    .label.zeigen { opacity: 1; }
+  `;
+
+  function menueBauen() {
+    if (!CONFIG.menue.aktiv || MENUE.host) return;
+    const host = document.createElement('div');
+    host.id = 'tm-winterwunderland-menue';
+    host.style.cssText = 'all: initial; position: fixed; display: block; width: ' + MENUE_KNOPF + 'px; height: ' + MENUE_KNOPF + 'px; z-index: ' + (CONFIG.zIndex + 1) + ';';
+    host.style.setProperty('--ruhe', String(CONFIG.menue.ruhe));
+    const wurzel = host.attachShadow({ mode: 'open' });
+    // Stylesheet über die CSSOM-Schnittstelle: ein <style>-Element würde auf Seiten mit strenger CSP blockiert
+    const blatt = new CSSStyleSheet();
+    blatt.replaceSync(MENUE_CSS);
+    wurzel.adoptedStyleSheets = [blatt];
+
+    const feld = document.createElement('div');
+    feld.className = 'feld';
+    const label = document.createElement('div');
+    label.className = 'label';
+    const knopf = document.createElement('button');
+    knopf.className = 'knopf';
+    knopf.setAttribute('aria-label', 'Winter-Menü');
+    knopf.appendChild(svgBauen(IC.flocke));
+    wurzel.append(feld, label, knopf);
+
+    MENUE.punkte = [];
+    for (const e of MENUE_EINTRAEGE) {
+      if (e.wenn && !e.wenn()) continue;
+      const el = document.createElement('button');
+      el.className = 'punkt';
+      el.style.setProperty('--i', String(MENUE.punkte.length));
+      const pk = { e, el, icon: null };
+      el.addEventListener('mouseenter', () => { menueAktualisieren(); label.textContent = e.text(); label.classList.add('zeigen'); });
+      el.addEventListener('mouseleave', () => label.classList.remove('zeigen'));
+      if (e.halten) {
+        const los = () => { VORSPUL.an = false; el.classList.remove('halten'); };
+        el.addEventListener('pointerdown', (ev) => {
+          if (ev.button !== 0) return;
+          VORSPUL.an = laeuft && sichtbar;
+          el.classList.toggle('halten', VORSPUL.an);
+          try { el.setPointerCapture(ev.pointerId); } catch (_) { /* egal */ }
+        });
+        el.addEventListener('pointerup', los);
+        el.addEventListener('pointercancel', los);
+        el.addEventListener('lostpointercapture', los);
+      } else {
+        el.addEventListener('click', () => {
+          e.klick();
+          menueAktualisieren();
+          label.textContent = e.text();
+        });
+      }
+      wurzel.appendChild(el);
+      MENUE.punkte.push(pk);
+    }
+
+    // Öffnen beim Darüberfahren, mit kurzer Verzögerung schließen
+    host.addEventListener('mouseenter', () => {
+      MENUE.ueber = true;
+      clearTimeout(MENUE.zuTimer);
+      if (!MENUE.zug || !MENUE.zug.ziehen) menueOeffnen(true);
+    });
+    host.addEventListener('mouseleave', () => {
+      MENUE.ueber = false;
+      label.classList.remove('zeigen');
+      clearTimeout(MENUE.zuTimer);
+      MENUE.zuTimer = setTimeout(() => menueOeffnen(false), 350);
+    });
+    // Klicks im Menü nicht an die Website weitergeben
+    for (const typ of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'dblclick', 'contextmenu']) {
+      host.addEventListener(typ, (ev) => ev.stopPropagation());
+    }
+
+    // Verschieben mit gedrückter Maustaste, ein kurzer Klick schaltet das Menü (z. B. für Touch)
+    knopf.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const r = host.getBoundingClientRect();
+      MENUE.zug = { x: ev.clientX, y: ev.clientY, cx: r.left + MENUE_KNOPF / 2, cy: r.top + MENUE_KNOPF / 2, ziehen: false };
+      try { knopf.setPointerCapture(ev.pointerId); } catch (_) { /* egal */ }
+    });
+    knopf.addEventListener('pointermove', (ev) => {
+      const z = MENUE.zug;
+      if (!z) return;
+      const dx = ev.clientX - z.x, dy = ev.clientY - z.y;
+      if (!z.ziehen && Math.hypot(dx, dy) < 5) return;
+      if (!z.ziehen) { z.ziehen = true; host.classList.add('ziehen'); menueOeffnen(false); }
+      MENUE.pos = { r: window.innerWidth - (z.cx + dx), o: z.cy + dy };
+      menuePlatzieren();
+    });
+    const zugEnde = () => {
+      const z = MENUE.zug;
+      if (!z) return;
+      MENUE.zug = null;
+      host.classList.remove('ziehen');
+      if (z.ziehen) {
+        gmSet('menuePos', MENUE.pos);
+        if (MENUE.ueber) menueOeffnen(true);
+      } else menueOeffnen(!MENUE.offen);
+    };
+    knopf.addEventListener('pointerup', zugEnde);
+    knopf.addEventListener('pointercancel', zugEnde);
+
+    MENUE.host = host;
+    MENUE.knopf = knopf;
+    MENUE.label = label;
+    const gespeichert = gmGet('menuePos', null);
+    MENUE.pos = gespeichert && typeof gespeichert.r === 'number' ? gespeichert : { r: MENUE_RAND, o: MENUE_RAND };
+    document.documentElement.appendChild(host);
+    menuePlatzieren();
+    menueAktualisieren();
+  }
+
+  function menueEntfernen() {
+    if (!MENUE.host) return;
+    MENUE.host.remove();
+    MENUE.host = null;
+    MENUE.punkte = [];
+    MENUE.offen = MENUE.ueber = false;
+    MENUE.zug = null;
+  }
+
+  // Knopf an seinen Platz, Fächer zeigt immer zur Bildmitte, damit nichts aus dem Bild ragt
+  function menuePlatzieren() {
+    const bw = window.innerWidth, bh = window.innerHeight;
+    const cx = clamp(bw - MENUE.pos.r, MENUE_RAND, Math.max(MENUE_RAND, bw - MENUE_RAND));
+    const cy = clamp(MENUE.pos.o, MENUE_RAND, Math.max(MENUE_RAND, bh - MENUE_RAND));
+    MENUE.host.style.left = (cx - MENUE_KNOPF / 2) + 'px';
+    MENUE.host.style.top = (cy - MENUE_KNOPF / 2) + 'px';
+    const a0 = Math.atan2(bh / 2 - cy, bw / 2 - cx);
+    const n = MENUE.punkte.length, spanne = (150 * Math.PI) / 180;
+    MENUE.punkte.forEach((pk, i) => {
+      const a = a0 - spanne / 2 + (n > 1 ? (spanne * i) / (n - 1) : spanne / 2);
+      pk.el.style.setProperty('--x', (Math.cos(a) * MENUE_R).toFixed(1) + 'px');
+      pk.el.style.setProperty('--y', (Math.sin(a) * MENUE_R).toFixed(1) + 'px');
+    });
+    // Beschriftung zwischen Fächer und Bildmitte
+    MENUE.label.style.setProperty('--x', (Math.cos(a0) * (MENUE_R + 58)).toFixed(1) + 'px');
+    MENUE.label.style.setProperty('--y', (Math.sin(a0) * (MENUE_R + 46)).toFixed(1) + 'px');
+  }
+
+  function menueOeffnen(auf) {
+    if (!MENUE.host) return;
+    MENUE.offen = auf;
+    MENUE.host.classList.toggle('offen', auf);
+    if (auf) menueAktualisieren();
+  }
+
+  // Icons und Hervorhebung an den aktuellen Zustand anpassen
+  function menueAktualisieren() {
+    for (const pk of MENUE.punkte) {
+      const icon = pk.e.icon();
+      if (icon !== pk.icon) { pk.icon = icon; pk.el.replaceChildren(svgBauen(icon)); }
+      pk.el.classList.toggle('an', !!(pk.e.an && pk.e.an()));
+      pk.el.setAttribute('aria-label', pk.e.text());
+    }
+  }
+
+  function szeneZuruecksetzen() {
+    if (!laeuft) return;
+    zustandZuruecksetzen();
+    groesseAnpassen();
+  }
+
+  /* =====================================================================
    *  EINGABEN
    * ===================================================================== */
-  let letztesEsc = 0, strgTimer = null;
+  let letztesEsc = 0, letzterEscAufruf = 0, strgTimer = null;
 
   function escGedrueckt() {
     if (!CONFIG.esc.aktiv || !laeuft) return;
+    // Dasselbe ESC kann doppelt ankommen (direkt aus einem iframe und weitergeleitet)
+    const jetztAufruf = performance.now();
+    if (jetztAufruf - letzterEscAufruf < 60) return;
+    letzterEscAufruf = jetztAufruf;
     if (CONFIG.esc.modus === 'doppelt') {
       const jetzt = performance.now();
       if (jetzt - letztesEsc > 450) { letztesEsc = jetzt; return; }
@@ -4481,30 +5190,59 @@
 
   // Die Listener werden schon beim Seitenstart registriert und laufen damit vor
   // den Listenern der Website. So kann die Seite ESC und STRG nicht abfangen.
-  window.addEventListener('keydown', (e) => {
+  function beiTasteRunter(e) {
     if (e.repeat) return;
-    if (e.key === 'Escape') {
+    if (istEsc(e)) {
       if (!escBlockiert(echtesZiel(e))) escGedrueckt();
-    } else if (e.key === 'Control') {
+    } else if (istStrg(e)) {
       strgGedrueckt(e.getModifierState && e.getModifierState('AltGraph'));
     } else {
       andereTaste();
     }
-  }, true);
-  window.addEventListener('keyup', (e) => { if (e.key === 'Control') strgLos(); }, true);
-  window.addEventListener('blur', strgLos);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) strgLos(); });
-  window.addEventListener('mousemove', (e) => {
+  }
+  function beiTasteHoch(e) { if (istStrg(e)) strgLos(); }
+  function beiFensterBlur() {
+    strgLos();
+    setTimeout(rahmenAnmelden, 0);   // Fokus ist evtl. in ein iframe ohne Userscript gewandert
+  }
+  function beiSichtbarkeit() { if (document.hidden) strgLos(); }
+  function beiMaus(e) {
     MAUS.x = e.clientX;
     MAUS.y = e.clientY;
     MAUS.bekannt = true;
-    if (e.ctrlKey && !(e.getModifierState && e.getModifierState('AltGraph'))) schieberAn();
+    if ((e.ctrlKey && !(e.getModifierState && e.getModifierState('AltGraph'))) || SCH.dauerhaft) schieberAn();
     else if (SCH.aktiv) schieberAus();
-  }, { capture: true, passive: true });
-  document.addEventListener('mouseleave', () => { MAUS.bekannt = false; strgLos(); });
+  }
+  function beiMausWeg() { MAUS.bekannt = false; strgLos(); schieberAus(true); }
+
+  // Meldet alle Eingabe-Listener an. Mehrfaches Anmelden derselben Funktion ist wirkungslos,
+  // deshalb darf das regelmäßig passieren: document.open() (manche Seiten beim Navigieren)
+  // entfernt sonst alle Listener am Fenster und ESC/STRG wären bis zum Neuladen tot.
+  function eingabenAnmelden() {
+    window.addEventListener('keydown', beiTasteRunter, true);
+    window.addEventListener('keyup', beiTasteHoch, true);
+    window.addEventListener('blur', beiFensterBlur);
+    window.addEventListener('mousemove', beiMaus, { capture: true, passive: true });
+    window.addEventListener('message', beiNachricht);
+    document.addEventListener('visibilitychange', beiSichtbarkeit);
+    document.addEventListener('mouseleave', beiMausWeg);
+  }
+
+  // iframes mit gleichem Ursprung (about:blank, srcdoc, Editoren) bekommen kein Userscript.
+  // Dort direkt mithören, sonst gehen ESC/STRG verloren, sobald der Fokus darin liegt.
+  function rahmenAnmelden() {
+    for (const f of document.querySelectorAll('iframe, frame')) {
+      try {
+        const w = f.contentWindow;
+        if (!w || !w.document) continue;   // fremder Ursprung wirft hier
+        w.addEventListener('keydown', beiTasteRunter, true);
+        w.addEventListener('keyup', beiTasteHoch, true);
+      } catch (_) { /* fremder Ursprung: dort leitet das Userscript selbst weiter */ }
+    }
+  }
 
   // Weitergeleitete Eingaben aus eingebetteten Frames
-  window.addEventListener('message', (ev) => {
+  function beiNachricht(ev) {
     const d = ev.data;
     if (!d || d[NACHRICHT] !== 1 || ev.source === window) return;
     if (typeof d.x === 'number' && d.x >= 0) {
@@ -4517,9 +5255,10 @@
       case 'strgAus': strgLos(); break;
       case 'taste': andereTaste(); break;
       case 'video': if (d.id) { VIDEO_RAHMEN.set(d.id, { aktiv: !!d.aktiv, zeit: performance.now() }); videoPruefen(); } break;
-      case 'maus': if (d.strg) schieberAn(); else if (SCH.aktiv) schieberAus(); break;
+      case 'maus': if (d.strg || SCH.dauerhaft) schieberAn(); else if (SCH.aktiv) schieberAus(); break;
     }
-  });
+  }
+  eingabenAnmelden();
 
   /* =====================================================================
    *  MENÜ UND START
@@ -4529,11 +5268,7 @@
     gmSet('schneeAktiv', neu);
     if (neu) starten(); else stoppen();
   });
-  gmMenu('↺ Szene zurücksetzen', () => {
-    if (!laeuft) return;
-    zustandZuruecksetzen();
-    groesseAnpassen();
-  });
+  gmMenu('↺ Szene zurücksetzen', szeneZuruecksetzen);
 
   function wennBereit(fn) {
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true });
