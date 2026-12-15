@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Winterwunderland Overlay
 // @namespace    https://github.com/GadgetScript/Winterwunderland-Userscript
-// @version      2.11.2
+// @version      2.12.0
 // @description  Winterlandschaft für jede Website: Schneefall mit Verwehungen, Eiszapfen, Tannen mit Lichterketten, Schneemänner, Weihnachtsmann-Schlitten, Tiere und Countdown-Schilder. ESC blendet aus, STRG + Maus ist ein Schneeschieber.
 // @author       Daniel
 // @homepageURL  https://github.com/GadgetScript/Winterwunderland-Userscript
@@ -137,6 +137,18 @@
       fahrten: [2, 4],         // Abfahrten pro Besuch
       mindestBoden: 8,
       groesse: [1.5, 1.7],     // Größe der Kinder (1 = klein, 1.6 = passend zu den Schneemännern)
+      singen: {
+        aktiv: true,           // Kinder singen an einer Tanne „O Tannenbaum“
+        anteil: 0.33,          // Anteil der Besuche mit Singen (0 bis 1)
+        strophen: [1, 2],      // zufällig 1 oder 2 Strophen
+        schief: 0.4,           // Chance, dass ein Kind einmal schief singt
+        danachRodeln: 0.5,     // Chance, dass sie nach dem Lied noch rodeln
+      },
+      schlacht: {
+        aktiv: true,           // Kinder liefern sich eine Schneeballschlacht mit einem Schneemann
+        anteil: 0.33,          // Anteil der Besuche mit Schlacht (braucht einen fertigen Schneemann)
+        wuerfe: [6, 10],       // Würfe der Kinder, danach kommt der große Schneeball
+      },
     },
 
     pinguin: {
@@ -1082,10 +1094,18 @@
         ctx.fill();
       } else if (p.typ === 'note') {
         ctx.globalAlpha = Math.min(1, a * 2);
-        ctx.fillStyle = '#b23a2a';
+        ctx.fillStyle = p.farbe || '#b23a2a';
         ctx.font = '600 11px system-ui, sans-serif';
         ctx.textBaseline = 'middle';
-        ctx.fillText(p.text, p.x, p.y);
+        if (p.schief) {
+          // schief gesungen: Note kippt und wackelt
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(0.6 + Math.sin(p.t * 14) * 0.35);
+          ctx.font = '600 14px system-ui, sans-serif';
+          ctx.fillText(p.text, 0, 0);
+          ctx.restore();
+        } else ctx.fillText(p.text, p.x, p.y);
       } else if (p.typ === 'splitter') {
         ctx.globalAlpha = Math.min(1, a * 2);
         ctx.save();
@@ -2142,7 +2162,7 @@
     }
     ctx.stroke();
     if (sm.wurf && sm.wurf.dir === seite && sm.wurf.t > 0.3 && sm.wurf.t < 0.62) {
-      kugelSchneeball(ex, ey, 3.4);
+      kugelSchneeball(ex, ey, sm.wurf.ziel.gross ? 7 : 3.4);
     }
   }
 
@@ -2252,7 +2272,7 @@
     if (!CONFIG.schneeball.aktiv) return;
     const fertige = SM.filter((s) => s.fertig);
     if (!SB.aktiv) {
-      if (fertige.length >= 2 && simZeit >= SB.naechste) {
+      if (fertige.length >= 2 && simZeit >= SB.naechste && !(RODEL.g && RODEL.g.sm)) {
         SB.aktiv = true;
         SB.wuerfe = 0;
         SB.max = rndInt(CONFIG.schneeball.wuerfe[0], CONFIG.schneeball.wuerfe[1]);
@@ -2294,18 +2314,50 @@
   }
 
   function schneeballWerfen(sm, ziel, dir) {
-    if (!SM.includes(ziel)) return;
+    const kind = ziel.kind;
+    if (!kind && !SM.includes(ziel)) return;
+    const g = RODEL.g;
+    if (kind && !kinderSchlacht()) return;
     const s = sm.s;
     const sch = armSchulter(dir);
     const w = armWinkel(sm, dir);
     const hand = { x: sm.x + (sch.x + Math.cos(w) * ARM_LAENGE) * s, y: sm.y + (sch.y + Math.sin(w) * ARM_LAENGE) * s };
-    const kopf = Math.random() < 0.4;
-    let tx = ziel.x + rnd(-4, 4) * ziel.s;
-    let ty = ziel.y + (kopf ? Y_KOPF : Y_MITTE + rnd(-6, 10)) * ziel.s;
-    if (Math.random() < 0.28) { tx += dir * rnd(35, 80); ty -= rnd(0, 12); }
+    let tx, ty;
+    if (kind) {
+      tx = kind.x + rnd(-4, 4);
+      ty = oberflaecheY(kind.x) - rnd(14, 26) * g.s;
+    } else {
+      const kopf = Math.random() < 0.4;
+      tx = ziel.x + rnd(-4, 4) * ziel.s;
+      ty = ziel.y + (kopf ? Y_KOPF : Y_MITTE + rnd(-6, 10)) * ziel.s;
+    }
+    if (!ziel.gross && Math.random() < 0.28) { tx += dir * rnd(35, 80); ty -= rnd(0, 12); }
     const dx = tx - hand.x, dy = ty - hand.y;
-    const T = clamp(Math.abs(dx) / 360, 0.45, 1.3);
-    BAELLE.push({ x: hand.x, y: hand.y, vx: dx / T, vy: (dy - 0.5 * G_BALL * T * T) / T, werfer: sm, alter: 0, spur: [] });
+    const T = clamp(Math.abs(dx) / (ziel.gross ? 260 : 360), 0.45, 1.5);
+    BAELLE.push({ x: hand.x, y: hand.y, vx: dx / T, vy: (dy - 0.5 * G_BALL * T * T) / T, werfer: sm, anker: smKopfAnker(sm), r: ziel.gross ? 8 : 3.4, gross: !!ziel.gross, alter: 0, spur: [] });
+    if (ziel.gross) kinderFlucht(g, true);   // die Kinder sehen den großen Ball kommen und rennen weg
+  }
+
+  // Querschläger: Bälle treffen Tannen (Schnee rutscht) und Schilder (wackeln)
+  function querschlaeger(b) {
+    for (const t of TANNEN.liste) {
+      if (Math.abs(b.x - t.x) > t.breite * 0.32 || b.y < H - t.hoehe * 0.85 || b.y > H - 12) continue;
+      let e = t.ebenen[1] || t.ebenen[0];
+      for (const x of t.ebenen) if (Math.abs(H + x.yBot - b.y) < Math.abs(H + e.yBot - b.y)) e = x;
+      tanneSchneeAbwerfen(t, e, Math.sign(b.vx) || 1);
+      puff(b.x, b.y, 10, 0.6, -b.vx * 0.1);
+      return true;
+    }
+    for (const sc of SCHILDER) {
+      if (!sc.text || sc.auftauchen < 1) continue;
+      const o = schildOben(sc);
+      if (Math.abs(b.x - sc.x) < sc.bw / 2 && b.y > o.y && b.y < o.y + sc.bh) {
+        schildGetroffen(sc, Math.sign(b.vx) || 1);
+        puff(b.x, b.y, 10, 0.6, -b.vx * 0.1);
+        return true;
+      }
+    }
+    return false;
   }
 
   function baelleUpdate(dt) {
@@ -2330,10 +2382,12 @@
         }
         if (erledigt) break;
       }
+      if (!erledigt && b.werfer && kinderGetroffen(b)) erledigt = true;
+      if (!erledigt && querschlaeger(b)) erledigt = true;
       if (!erledigt && b.vy > 0 && b.y >= oberflaecheY(b.x)) {
-        puff(b.x, oberflaecheY(b.x), 10, 0.8, b.vx * 0.15);
-        if (b.x >= 0 && b.x < W) ablegen(Math.round(b.x / B.cw), 0.8);
-        if (Math.random() < 0.3) blase(pick(['Daneben!', 'Mist!', 'Fast!']), smKopfAnker(b.werfer), 1.4);
+        puff(b.x, oberflaecheY(b.x), b.gross ? 30 : 10, b.gross ? 1.4 : 0.8, b.vx * 0.15);
+        if (b.x >= 0 && b.x < W) ablegen(Math.round(b.x / B.cw), b.gross ? 4 : 0.8);
+        if (!b.gross && Math.random() < 0.3) blase(pick(['Daneben!', 'Mist!', 'Fast!']), b.anker, 1.4);
         erledigt = true;
         naechsterWurf(SM.filter((s) => s.fertig), null);
       }
@@ -2355,8 +2409,10 @@
     sm.trefferT = 0.9;
     sm.blickZiel = -richtung;
     if (sm.flecken.length < 6) sm.flecken.push({ lx: (b.x - sm.x) / sm.s, ly: (b.y - sm.y) / sm.s, r: rnd(2.5, 4), life: 8 });
-    if (Math.random() < 0.55) blase(pick(['Autsch!', 'Hey!', 'Na warte!', 'Brrr, kalt!', 'Uff!']), smKopfAnker(sm), 1.5);
-    else if (Math.random() < 0.4) blase(pick(['Treffer!', 'Haha!', 'Volltreffer!']), smKopfAnker(b.werfer), 1.4);
+    if (b.vonKind && Math.random() < 0.55) blase(pick(['Ihr kleinen Racker!', 'Na wartet!', 'Hey, ihr zwei!', 'Autsch!']), smKopfAnker(sm), 1.5);
+    else if (b.vonKind) { if (Math.random() < 0.4) blase(pick(['Treffer!', 'Jaaa!', 'Volltreffer!']), b.anker, 1.4); }
+    else if (Math.random() < 0.55) blase(pick(['Autsch!', 'Hey!', 'Na warte!', 'Brrr, kalt!', 'Uff!']), smKopfAnker(sm), 1.5);
+    else if (Math.random() < 0.4) blase(pick(['Treffer!', 'Haha!', 'Volltreffer!']), b.anker, 1.4);
     naechsterWurf(SM.filter((s) => s.fertig), sm);
   }
 
@@ -2369,7 +2425,7 @@
         ctx.drawImage(SPR.weich, p.x - d, p.y - d, d * 2, d * 2);
       }
       ctx.globalAlpha = 1;
-      kugelSchneeball(b.x, b.y, 3.4);
+      kugelSchneeball(b.x, b.y, b.r || 3.4);
     }
   }
 
@@ -2874,6 +2930,14 @@
     for (const t of TANNEN.liste) {
       t.modusTimer -= dt;
       if (t.modusTimer <= 0) { t.modus = pick(LICHT_MODI); t.modusTimer = rnd(20, 35); }
+      // Stern strahlt nach dem Lied auf und versprüht Funken
+      if (t.glanz > 0) {
+        if (Math.random() < t.glanz * dt * 25) {
+          const w = rnd(0, TAU), v = rnd(20, 60);
+          partikel({ typ: 'funke', x: t.x, y: H - t.hoehe - 4 * t.sk, vx: Math.cos(w) * v, vy: Math.sin(w) * v, r: rnd(1, 1.8), life: rnd(0.6, 1.1), farbe: '#ffd23f', ph: rnd(0, TAU), masse: 0 });
+        }
+        t.glanz = Math.max(0, t.glanz - dt / 6);
+      }
       let geaendert = false;
       for (const e of t.ebenen) if (e.schnee < 1) { e.schnee = Math.min(1, e.schnee + dt / 200); geaendert = true; }
       t.cacheTimer -= dt;
@@ -2891,6 +2955,11 @@
 
   function lichtHelligkeit(t, l) {
     const z = simZeit;
+    // Singen die Kinder an dieser Tanne, blinken die Lichter im Dreivierteltakt
+    if (RODEL.g && RODEL.g.tanne === t && singtGerade(RODEL.g)) {
+      const schlag = Math.floor(z / TAKT), p = (z / TAKT) % 1;
+      return l.idx % 3 === schlag % 3 ? 1 - 0.5 * p : 0.25;
+    }
     switch (t.modus) {
       case 'funkeln': return 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(z * l.sp + l.ph), 2);
       case 'lauf': { const p = ((l.idx * 0.25 - z * 1.5) % 1 + 1) % 1; return 0.25 + 0.75 * Math.pow(p, 4); }
@@ -2946,8 +3015,8 @@
       // Stern
       const x = t.x, y = H - t.hoehe - 4 * t.sk;
       const puls = 0.75 + 0.25 * Math.sin(simZeit * 2.2 + t.seed);
-      ctx.globalAlpha = 0.8 * puls;
-      const d = 36 * puls * t.sk;
+      ctx.globalAlpha = Math.min(1, 0.8 * puls + (t.glanz || 0));
+      const d = 36 * puls * t.sk * (1 + 2.6 * (t.glanz || 0));
       ctx.drawImage(gluehSprite('#ffd23f'), x - d / 2, y - d / 2, d, d);
       ctx.globalAlpha = 1;
       ctx.beginPath();
@@ -3009,8 +3078,8 @@
     let gefahr = null;
     if (SCH.aktiv && Math.abs(MAUS.x - h.x) < 150 && MAUS.y > H - 200) gefahr = MAUS.x;
     for (const b of BAELLE) if (Math.abs(b.x - h.x) < 110 && b.y > H - 170) gefahr = b.x;
-    if (RODEL.g && Math.abs(RODEL.g.sx - h.x) < 90) gefahr = RODEL.g.sx;
-    if (RODEL.g && Math.abs(RODEL.g.x - h.x) < 90) gefahr = RODEL.g.x;
+    if (rodelGefaehrlich() && Math.abs(RODEL.g.sx - h.x) < 90) gefahr = RODEL.g.sx;
+    if (rodelGefaehrlich() && Math.abs(RODEL.g.x - h.x) < 90) gefahr = RODEL.g.x;
     if (gefahr !== null) {
       if (h.flucht <= 0) h.ohrV -= 8;
       h.flucht = 2.5;
@@ -3043,6 +3112,15 @@
       }
     } else {
       h.y = oberflaecheY(h.x);
+      // Singen die Kinder in der Nähe, bleibt der Hase sitzen und hört zu
+      const g = RODEL.g;
+      if (g && singtGerade(g) && h.flucht <= 0 && h.x > 30 && h.x < W - 30 && Math.abs(g.x - h.x) < 280 && Math.abs(g.x - h.x) > 50) {
+        h.dir = Math.sign(g.x - h.x) || h.dir;
+        h.sitzZiel = 1;
+        h.sitzDauer = Math.max(h.sitzDauer, rnd(1, 2.5));
+        // Ohren zucken im Takt
+        if (Math.random() < dt * 1.5) h.ohrV += rnd(3, 5);
+      }
       if (h.sitzDauer > 0) {
         h.sitzDauer -= dt;
         if (h.sitzDauer <= 0) {
@@ -3278,24 +3356,48 @@
     v.flug = { x0: v.x, y0: v.y, t: 0, dauer: clamp(d / 230, 0.6, 4.5), bogen: clamp(d * 0.15, 15, 70), zx, zy };
   }
 
-  function vogelNeu() {
+  function vogelRoh() {
     const links = Math.random() < 0.5;
-    const v = {
+    return {
       x: links ? -30 : W + 30, y: rnd(H * 0.1, H * 0.45), dir: links ? 1 : -1, s: rnd(1, 1.15),
       zustand: 'flug', platz: null, flug: null, sitzT: 0, aktionT: 0.5, hop: null, bodenX: 0,
-      kopf: 0, kopfZiel: 0, pickT: 0, schwanz: 0, schwanzV: 0, schnabelT: 0, ph: rnd(0, TAU), neigung: 0,
+      kopf: 0, kopfZiel: 0, pickT: 0, schwanz: 0, schwanzV: 0, schnabelT: 0, ph: rnd(0, TAU), neigung: 0, zuhoeren: false,
     };
+  }
+  function vogelNeu() {
+    const v = vogelRoh();
     const ziel = platzWaehlen(v);
     if (!ziel) return null;
     fliegeZu(v, ziel);
     return v;
   }
 
+  // Beim Singen fliegen Rotkehlchen herbei und setzen sich in die Tanne
+  function rotZurTanne(t, n) {
+    if (!CONFIG.rotkehlchen.aktiv || !t) return;
+    const praefix = 'tanne' + t.seed + '_';
+    const belegt = new Set(ROT.liste.filter((o) => o.platz).map((o) => o.platz.key));
+    const frei = sitzplaetze().filter((p) => p.key.startsWith(praefix) && !belegt.has(p.key));
+    for (let k = 0; k < n && frei.length && ROT.liste.length < CONFIG.rotkehlchen.max + 2; k++) {
+      const v = vogelRoh();
+      v.zuhoeren = true;
+      fliegeZu(v, frei.splice(rndInt(0, frei.length - 1), 1)[0]);
+      ROT.liste.push(v);
+    }
+  }
+  function rotNachDemLied() {
+    for (const v of ROT.liste) {
+      if (!v.zuhoeren) continue;
+      v.zuhoeren = false;
+      v.sitzT = Math.min(v.sitzT, rnd(2, 6));
+    }
+  }
+
   function gefahrNahe(v) {
     if (SCH.aktiv && Math.hypot(MAUS.x - v.x, MAUS.y - v.y) < 140) return true;
     for (const b of BAELLE) if (Math.hypot(b.x - v.x, b.y - v.y) < 100) return true;
     if (v.platz && v.platz.boden && HASE.liste.some((h) => Math.abs(h.x - v.x) < 45)) return true;
-    if (v.platz && v.platz.boden && RODEL.g && (Math.abs(RODEL.g.x - v.x) < 60 || Math.abs(RODEL.g.sx - v.x) < 60)) return true;
+    if (v.platz && v.platz.boden && rodelGefaehrlich() && (Math.abs(RODEL.g.x - v.x) < 60 || Math.abs(RODEL.g.sx - v.x) < 60)) return true;
     if (v.platz && v.platz.boden && PING.p && Math.abs(PING.p.x - v.x) < 50) return true;
     return false;
   }
@@ -3338,7 +3440,7 @@
           if (!v.platz) { ROT.liste.splice(i, 1); continue; }
           v.zustand = 'sitzen';
           v.neigung = 0;
-          v.sitzT = rnd(5, 14);
+          v.sitzT = v.zuhoeren ? 90 : rnd(5, 14);   // Zuhörer bleiben bis zum Ende des Liedes
           v.schwanzV += 6;
         }
         continue;
@@ -3696,21 +3798,340 @@
     return best;
   }
 
+  // „O Tannenbaum“ (Volkslied, gemeinfrei). Jede Strophe hat sechs Zeilen.
+  const LIED = [
+    ['O Tannenbaum, o Tannenbaum,', 'wie treu sind deine Blätter!', 'Du grünst nicht nur zur Sommerzeit,',
+      'nein, auch im Winter, wenn es schneit.', 'O Tannenbaum, o Tannenbaum,', 'wie treu sind deine Blätter!'],
+    ['O Tannenbaum, o Tannenbaum,', 'du kannst mir sehr gefallen!', 'Wie oft hat schon zur Winterszeit',
+      'ein Baum von dir mich hoch erfreut!', 'O Tannenbaum, o Tannenbaum,', 'du kannst mir sehr gefallen!'],
+  ];
+  const TAKT = 0.55;        // Sekunden pro Schlag (Dreivierteltakt)
+  const ZEILE = TAKT * 6;   // zwei Takte pro Liedzeile
+
+  function liedZeilen() {
+    const n = clamp(rndInt(CONFIG.rodeln.singen.strophen[0], CONFIG.rodeln.singen.strophen[1]), 1, LIED.length);
+    const zeilen = [];
+    for (let k = 0; k < n; k++) {
+      if (k) zeilen.push(null);   // kurze Pause zwischen den Strophen
+      zeilen.push(...LIED[k]);
+    }
+    return zeilen;
+  }
+
+  // Innerste Tanne einer Seite und die Stelle daneben, an der die Kinder stehen
+  function singPlatz(s) {
+    const seiten = [-1, 1].filter((seite) => TANNEN.liste.some((t) => Math.sign(t.x - W / 2) === seite));
+    if (!seiten.length) return null;
+    const seite = pick(seiten);
+    let tanne = null;
+    for (const t of TANNEN.liste) {
+      if (Math.sign(t.x - W / 2) !== seite) continue;
+      if (!tanne || Math.abs(t.x - W / 2) < Math.abs(tanne.x - W / 2)) tanne = t;
+    }
+    const rand = seite < 0 ? TANNEN.randL : TANNEN.randR;
+    return { seite, tanne, x: seite < 0 ? rand + 40 * s : W - rand - 40 * s };
+  }
+
   function rodelStart() {
     const { links, rechts } = rodelBereich();
     if (rechts - links < 260) return;
-    const dir = Math.random() < 0.5 ? 1 : -1;
+    let dir = Math.random() < 0.5 ? 1 : -1;
     const a = rndInt(0, KIND_FARBEN.length - 1);
     let b = rndInt(0, KIND_FARBEN.length - 2);
     if (b >= a) b++;
-    const x = dir > 0 ? -50 : W + 50;
     const s = rnd(CONFIG.rodeln.groesse[0], CONFIG.rodeln.groesse[1]);
+    // Zufall: singen, Schneeballschlacht oder nur rodeln
+    const sg = CONFIG.rodeln.singen, sl = CONFIG.rodeln.schlacht, wahl = Math.random();
+    let platz = null, kampf = null;
+    if (sg.aktiv && wahl < sg.anteil) platz = singPlatz(s);
+    else if (sl.aktiv && wahl < sg.anteil + sl.anteil) kampf = schlachtPlatz(s);
+    if (platz) dir = -platz.seite;   // kommen an der Tanne vorbei herein
+    if (kampf) dir = -kampf.seite;   // kommen von der Seite, auf der sie in Deckung gehen
+    const x = dir > 0 ? -50 : W + 50;
     RODEL.g = {
-      zustand: 'gehen', dir, x, ziel: gipfelSuchen(), sx: x - dir * 32 * s, sv: 0, fahrDir: 1, ende: false,
+      zustand: 'gehen', dir, x, ziel: platz ? platz.x : kampf ? kampf.c + dir * 48 * s : gipfelSuchen(),
+      sx: x - dir * 32 * s, sv: 0, fahrDir: 1, ende: false, renn: false,
       sRicht: dir, k: null, hopT: 0,
       fahrten: rndInt(CONFIG.rodeln.fahrten[0], CONFIG.rodeln.fahrten[1]), t: 0, ph: 0,
       farben: [KIND_FARBEN[a], KIND_FARBEN[b]], s, sturz: 0, sturzT: 0,
+      // Singen
+      tanne: platz ? platz.tanne : null, lied: null, zeile: -1, zeileT: 0, notenT: 0,
+      schiefZeile: -1, schiefT: 0, blickT: 0,
+      // Schneeballschlacht
+      sm: kampf ? kampf.sm : null, c: kampf ? kampf.c : 0, kipp: 0, wackel: 0, wuerfe: 0, smT: 0, finale: false,
+      maxWuerfe: rndInt(sl.wuerfe[0], sl.wuerfe[1]),
     };
+  }
+
+  function singtGerade(g) {
+    return g.zustand === 'singen' && g.zeile >= 0 && g.lied[g.zeile] !== null;
+  }
+  // Kinder stehen nur da: kein Grund zur Flucht für Hase und Rotkehlchen
+  function rodelGefaehrlich() {
+    return RODEL.g && RODEL.g.zustand !== 'singen' && RODEL.g.zustand !== 'verbeugen';
+  }
+
+  /* ---------- Schneeballschlacht der Kinder gegen einen Schneemann ---------- */
+  // c ist die Stelle, an der der aufgestellte Schlitten als Deckung steht
+  function schlachtPlatz(s) {
+    if (SB.aktiv) return null;
+    const { links, rechts } = rodelBereich();
+    const fertige = SM.filter((sm) => sm.fertig && !sm.wurf);
+    for (let versuch = 0; versuch < 6 && fertige.length; versuch++) {
+      const sm = pick(fertige), seite = Math.random() < 0.5 ? -1 : 1;
+      const c = sm.x + seite * rnd(170, 230);
+      const a = Math.min(sm.x, c + seite * 32 * s), e = Math.max(sm.x, c + seite * 32 * s);
+      // kein anderer Schneemann und kein Schild zwischen Schneemann und Kindern oder an der Deckung
+      const frei = SM.every((o) => o === sm || o.x < a - 50 || o.x > e + 50) &&
+        SCHILDER.every((sc) => !sc.text || Math.abs(sc.x - c) > 80);
+      if (frei && c + seite * 32 * s > links && c + seite * 32 * s < rechts && c > links && c < rechts) return { sm, seite, c };
+    }
+    return null;
+  }
+  function kinderSchlacht() {
+    return RODEL.g && RODEL.g.sm && (RODEL.g.zustand === 'aufbauen' || RODEL.g.zustand === 'schlacht');
+  }
+  function kindBoden(g, k) {
+    return oberflaecheY(k.x);
+  }
+
+  function schlachtAufbauen(g) {
+    g.zustand = 'aufbauen';
+    g.t = 0;
+    g.sx = g.c + g.dir * 16 * g.s;
+    // die Kinder gehen hinter den Schlitten zurück
+    g.k = [
+      { x: g.x, ziel: g.c - g.dir * 8 * g.s, dir: -g.dir, zust: 'gehen', t: 0, warte: rnd(0.3, 1), los: false, geschoepft: false },
+      { x: g.x - g.dir * 10 * g.s, ziel: g.c - g.dir * 24 * g.s, dir: -g.dir, zust: 'gehen', t: 0, warte: rnd(1.2, 2.2), los: false, geschoepft: false },
+    ];
+  }
+
+  function kinderFlucht(g, mitLachen) {
+    g.zustand = 'gehen';
+    g.ende = true;
+    g.renn = true;
+    g.dir = -g.dir;
+    g.x = g.k[1].x;
+    g.ziel = g.dir > 0 ? W + 100 : -100;
+    g.kipp = 0;
+    g.sm = null;
+    if (mitLachen) blase(pick(['Hilfe! Hihi!', 'Rückzug!', 'Weg hier!']), () => (RODEL.g ? { x: RODEL.g.x, y: oberflaecheY(RODEL.g.x) - 36 * RODEL.g.s } : null), 1.6);
+  }
+
+  function kindAnker(g, k) {
+    return () => (RODEL.g === g && g.k ? { x: k.x, y: kindBoden(g, k) - 36 * g.s } : null);
+  }
+
+  function schlachtUpdateKinder(g, dt) {
+    const sm = g.sm;
+    if (!SM.includes(sm) || !sm.fertig) { kinderFlucht(g, false); return; }
+    g.wackel = Math.max(0, g.wackel - dt * 3);
+    if (g.zustand === 'aufbauen') {
+      let unterwegs = false;
+      for (const k of g.k) {
+        const d = k.ziel - k.x;
+        if (Math.abs(d) > 0.5) { k.x += Math.sign(d) * Math.min(Math.abs(d), 42 * dt); unterwegs = true; }
+        else k.dir = g.dir;
+      }
+      if (unterwegs) { g.ph += dt * 9; return; }
+      g.kipp = Math.min(1, g.kipp + dt / 0.45);
+      if (g.kipp >= 1) {
+        g.zustand = 'schlacht';
+        g.smT = rnd(1.5, 2.5);
+        for (const k of g.k) k.zust = 'hocken';
+        blase(pick(['Angriff!', 'Schneeballschlacht!', 'Auf ihn!']), kindAnker(g, g.k[0]), 1.5);
+        sm.blickZiel = Math.sign(g.x - sm.x) || 1;
+        sm.blickTimer = 3;
+      }
+      return;
+    }
+    // Kinder werfen abwechselnd
+    for (const k of g.k) {
+      k.t += dt;
+      if (k.zust === 'hocken') {
+        k.warte -= dt;
+        const anderer = g.k[0] === k ? g.k[1] : g.k[0];
+        if (k.warte <= 0 && !g.finale && g.wuerfe < g.maxWuerfe && anderer.zust !== 'werfen') {
+          k.zust = 'schoepfen'; k.t = 0; k.geschoepft = false; k.los = false;
+        }
+      } else if (k.zust === 'schoepfen') {
+        if (!k.geschoepft && k.t > 0.25) {
+          k.geschoepft = true;
+          const i = Math.round((k.x + g.dir * 8 * g.s) / B.cw);
+          for (let d = -1; d <= 1; d++) if (i + d >= 0 && i + d < B.n) B.h[i + d] = Math.max(0, B.h[i + d] - 1);
+          puff(k.x + g.dir * 8 * g.s, kindBoden(g, k), 3, 0.3);
+        }
+        if (k.t > 0.5) { k.zust = 'werfen'; k.t = 0; }
+      } else if (k.zust === 'werfen') {
+        if (!k.los && k.t >= 0.7 * 0.55) {
+          k.los = true;
+          g.wuerfe++;
+          kindWirft(g, k, sm);
+        }
+        if (k.t >= 0.7) { k.zust = 'hocken'; k.t = 0; k.warte = rnd(0.8, 2.2); }
+      } else if (k.zust === 'sturz') {
+        if (k.t > 1.5) { k.zust = 'hocken'; k.t = 0; k.warte = rnd(0.6, 1.4); }
+      }
+    }
+    // Der Schneemann wirft zurück, am Ende einen großen Ball
+    if (!sm.wurf) {
+      if (g.wuerfe >= g.maxWuerfe && !g.finale && g.k.every((k) => k.zust !== 'werfen')) {
+        g.finale = true;
+        const k = g.k[0];
+        sm.wurf = { t: 0, ziel: { kind: k, gross: true }, dir: Math.sign(k.x - sm.x) || 1, los: false, geschoepft: false };
+        blase(pick(['Jetzt kommt der Große!', 'Na wartet!', 'Achtung!']), smKopfAnker(sm), 1.6);
+      } else if (!g.finale) {
+        g.smT -= dt;
+        if (g.smT <= 0) {
+          g.smT = rnd(1.4, 2.8);
+          const k = pick(g.k);
+          sm.wurf = { t: 0, ziel: { kind: k }, dir: Math.sign(k.x - sm.x) || 1, los: false, geschoepft: false };
+        }
+      }
+      sm.blickZiel = Math.sign(g.x - sm.x) || 1;
+      sm.blickTimer = 1;
+    }
+  }
+
+  function kindWirft(g, k, sm) {
+    const hand = { x: k.x + g.dir * 6 * g.s, y: kindBoden(g, k) - 30 * g.s };
+    const ziele = smKreise(sm);
+    const z = ziele[rndInt(0, ziele.length - 1)];
+    let tx = z.x + rnd(-4, 4), ty = z.y;
+    if (Math.random() < 0.3) { tx += g.dir * rnd(40, 120); ty -= rnd(0, 20); }   // daneben, fliegt weiter
+    const dx = tx - hand.x, dy = ty - hand.y;
+    const T = clamp(Math.abs(dx) / 360, 0.45, 1.3);
+    BAELLE.push({ x: hand.x, y: hand.y, vx: dx / T, vy: (dy - 0.5 * G_BALL * T * T) / T, werfer: null, anker: kindAnker(g, k), vonKind: true, alter: 0, spur: [] });
+  }
+
+  // Trifft ein Schneemann-Ball die Deckung oder ein werfendes Kind?
+  function kinderGetroffen(b) {
+    const g = RODEL.g;
+    if (!kinderSchlacht() || g.zustand !== 'schlacht') return false;
+    const boden = oberflaecheY(g.c);
+    const a = Math.min(g.c, g.c + g.dir * 15 * g.s), e = Math.max(g.c, g.c + g.dir * 15 * g.s);
+    if (b.x > a && b.x < e && b.y > boden - 28 * g.s) {
+      puff(b.x, b.y, 10, 0.6, -b.vx * 0.1);
+      g.wackel = 1;
+      return true;
+    }
+    for (const k of g.k) {
+      if (k.zust !== 'werfen') continue;
+      const dx = b.x - k.x, dy = b.y - (kindBoden(g, k) - 22 * g.s), r = 10 * g.s;
+      if (dx * dx + dy * dy < r * r) {
+        puff(b.x, b.y, 14, 0.8, b.vx * 0.1);
+        k.zust = 'sturz';
+        k.t = 0;
+        blase(pick(['Hihi!', 'Uff!', 'Kalt!', 'Daneben, haha!']), kindAnker(g, k), 1.4);
+        if (Math.random() < 0.5) blase(pick(['Treffer!', 'Haha!', 'Volltreffer!']), smKopfAnker(b.werfer), 1.4);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function schlachtZeichnen(g) {
+    const boden = oberflaecheY(g.c);
+    for (const k of [g.k[1], g.k[0]]) {
+      const f = g.farben[g.k.indexOf(k)];
+      const ky = kindBoden(g, k) - 1.5;
+      ctx.save();
+      ctx.translate(k.x, ky);
+      if (k.zust === 'gehen') {
+        ctx.scale((Math.abs(k.ziel - k.x) > 0.5 ? Math.sign(k.ziel - k.x) : g.dir) * g.s, g.s);
+        kindStehend(f, Math.abs(k.ziel - k.x) > 0.5 ? 'gehen' : 'stehen', g.ph);
+      } else if (k.zust === 'sturz') {
+        // auf den Po gefallen, rappelt sich nach einer Weile auf
+        ctx.scale(g.dir * g.s, g.s);
+        ctx.rotate(-0.25 * Math.max(0, 1 - k.t / 1.5));
+        ctx.translate(-4, 1.5);
+        kindSitzend(f, k.t > 0.4 && k.t < 1.1);
+      } else {
+        ctx.scale(g.dir * g.s, g.s);
+        if (k.zust === 'hocken') kindStehend(f, 'stehen', 0, { hocke: 1 });
+        else if (k.zust === 'schoepfen') kindStehend(f, 'schoepfen', 0, { hocke: 0.7, beuge: 0.7 });
+        else {
+          const p = clamp(k.t / 0.7, 0, 1);
+          const hocke = p < 0.2 ? 1 - p / 0.2 : p > 0.85 ? (p - 0.85) / 0.15 : 0;
+          kindStehend(f, 'werfen', 0, { hocke, wurf: p });
+        }
+      }
+      ctx.restore();
+    }
+    // Schlitten, hochkant als Deckung aufgestellt
+    ctx.save();
+    ctx.translate(g.c, boden + 1);
+    ctx.scale(g.dir * g.s, g.s);
+    ctx.rotate(-(easeOutBack(g.kipp) * 1.1 + Math.sin(g.wackel * 20) * g.wackel * 0.08));
+    ctx.translate(16, 0);
+    rodelZeichnenLokal();
+    ctx.restore();
+  }
+
+  function singenStarten(g) {
+    g.zustand = 'singen';
+    g.t = 0;
+    g.lied = liedZeilen();
+    g.zeile = -1;
+    g.zeileT = 0.8;   // kurz Luft holen
+    g.schiefZeile = Math.random() < CONFIG.rodeln.singen.schief ? rndInt(1, g.lied.length - 1) : -1;
+    rotZurTanne(g.tanne, rndInt(1, 2));
+  }
+
+  function singenUpdate(g, dt) {
+    g.blickT = Math.max(0, g.blickT - dt);
+    g.zeileT -= dt;
+    if (g.zeileT <= 0) {
+      g.zeile++;
+      if (g.zeile >= g.lied.length) {
+        // Lied zu Ende: verbeugen, ein Schneemann lobt
+        g.zustand = 'verbeugen';
+        g.t = 0;
+        g.zeile = -1;
+        rotNachDemLied();
+        let best = null;
+        for (const sm of SM) {
+          if (!sm.fertig || sm.wurf) continue;
+          if (!best || Math.abs(sm.x - g.x) < Math.abs(best.x - g.x)) best = sm;
+        }
+        if (best) {
+          blase(pick(['Bravo!', 'Schön gesungen!', 'Zugabe!']), smKopfAnker(best), 2);
+          best.grussEnde = simZeit + 1.6;
+          best.grussSeite = Math.sign(g.x - best.x) || 1;
+        }
+        return;
+      }
+      const text = g.lied[g.zeile];
+      g.zeileT = text === null ? TAKT * 3 : ZEILE;
+      if (text !== null) {
+        blase(text, () => (RODEL.g ? { x: RODEL.g.x - RODEL.g.dir * 5 * RODEL.g.s, y: oberflaecheY(RODEL.g.x) - 36 * RODEL.g.s } : null), ZEILE - 0.2);
+      }
+      // letzte Zeile: der Stern auf der Tanne strahlt
+      if (g.zeile === g.lied.length - 1 && g.tanne) g.tanne.glanz = 1;
+      if (g.zeile === g.schiefZeile && text !== null) g.schiefT = rnd(0.6, ZEILE - 1);
+    }
+    if (!singtGerade(g)) return;
+    // Noten steigen auf
+    g.notenT -= dt;
+    if (g.notenT <= 0) {
+      g.notenT = rnd(0.35, 0.7);
+      const k = Math.random() < 0.5 ? 0 : 1;
+      const kx = g.x - g.dir * (k ? 16 : 0) * g.s;
+      partikel({ typ: 'note', x: kx + g.dir * 4 * g.s, y: oberflaecheY(kx) - 27 * g.s, vx: g.dir * rnd(6, 16), vy: -rnd(18, 30), r: 1, life: 1.6, text: pick(['♪', '♫', '♩']), masse: 0 });
+    }
+    // einmal schief: krumme Note, das andere Kind schaut herüber
+    if (g.schiefT > 0) {
+      g.schiefT -= dt;
+      if (g.schiefT <= 0) {
+        const kx = g.x - g.dir * 16 * g.s;
+        partikel({ typ: 'note', x: kx + g.dir * 4 * g.s, y: oberflaecheY(kx) - 27 * g.s, vx: g.dir * 8, vy: -16, r: 1, life: 2, text: '♪', masse: 0, farbe: '#7b4fb5', schief: 1 });
+        g.blickT = 1.5;
+      }
+    }
+    // Schneemänner in der Nähe schauen zu
+    for (const sm of SM) {
+      if (sm.fertig && !sm.wurf && Math.abs(sm.x - g.x) < 500) { sm.blickZiel = Math.sign(g.x - sm.x) || 1; sm.blickTimer = 1; }
+    }
   }
 
   function rodelUpdate(dt) {
@@ -3725,16 +4146,35 @@
       return;
     }
     g.t += dt;
-    const zielRicht = g.zustand === 'gehen' ? g.dir : g.fahrDir;
+    const zielRicht = g.zustand === 'gehen' || g.zustand === 'singen' || g.zustand === 'verbeugen' ? g.dir : g.fahrDir;
     g.sRicht += (zielRicht - g.sRicht) * Math.min(1, dt * 7);
-    if (g.zustand === 'gehen') {
+    if (g.zustand === 'aufbauen' || g.zustand === 'schlacht') {
+      schlachtUpdateKinder(g, dt);
+    } else if (g.zustand === 'singen') {
+      singenUpdate(g, dt);
+    } else if (g.zustand === 'verbeugen') {
+      if (g.t > 1.6) {
+        g.tanne = null;
+        g.zustand = 'gehen';
+        if (Math.random() < CONFIG.rodeln.singen.danachRodeln) {
+          g.ziel = gipfelSuchen();
+        } else {
+          g.ende = true;
+          g.ziel = g.x < W / 2 ? -100 : W + 100;
+        }
+      }
+    } else if (g.zustand === 'gehen') {
       const richtung = Math.sign(g.ziel - g.x) || g.dir;
       g.dir = richtung;
-      g.x += richtung * 42 * dt;
-      g.ph += dt * 9;
+      g.x += richtung * (g.renn ? 115 : 42) * dt;
+      g.ph += dt * (g.renn ? 16 : 9);
       g.sx += (g.x - g.dir * 32 * g.s - g.sx) * Math.min(1, dt * 4);
       if (g.ende) {
         if (g.x < -60 || g.x > W + 60) RODEL.g = null;
+      } else if (g.sm && Math.abs(g.ziel - g.x) < 3) {
+        schlachtAufbauen(g);
+      } else if (g.tanne && Math.abs(g.ziel - g.x) < 3) {
+        singenStarten(g);
       } else if (Math.abs(g.ziel - g.x) < 3) {
         g.zustand = 'aufsitzen';
         g.t = 0;
@@ -3820,7 +4260,8 @@
     }
   }
 
-  function kopfZeichnen(f, hx, hy) {
+  // mund: 0 = Lächeln, > 0 = offener Mund beim Singen. bommel: seitliches Wackeln der Bommel
+  function kopfZeichnen(f, hx, hy, mund = 0, bommel = 0) {
     ctx.fillStyle = '#f5c9a6';
     ctx.beginPath();
     ctx.arc(hx, hy, 5, 0, TAU);
@@ -3836,11 +4277,18 @@
     ctx.beginPath();
     ctx.arc(hx + 2.3, hy - 0.4, 0.75, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = '#7a3b2e';
-    ctx.lineWidth = 0.6;
-    ctx.beginPath();
-    ctx.arc(hx + 2.6, hy + 1.6, 1.3, 0.3, 1.6);
-    ctx.stroke();
+    if (mund > 0) {
+      ctx.fillStyle = '#7a2a22';
+      ctx.beginPath();
+      ctx.ellipse(hx + 3, hy + 2.3, 0.9, 0.4 + 1.1 * mund, 0, 0, TAU);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#7a3b2e';
+      ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.arc(hx + 2.6, hy + 1.6, 1.3, 0.3, 1.6);
+      ctx.stroke();
+    }
     ctx.fillStyle = f.muetze;
     ctx.beginPath();
     ctx.arc(hx, hy - 0.8, 5.4, Math.PI, 0);
@@ -3849,19 +4297,32 @@
     rr(ctx, hx - 5.5, hy - 2, 11, 2.6, 1.2);
     ctx.fill();
     ctx.beginPath();
-    ctx.arc(hx - 2.2, hy - 7, 2.1, 0, TAU);
+    ctx.arc(hx - 2.2 + bommel, hy - 7 - Math.abs(bommel) * 0.3, 2.1, 0, TAU);
     ctx.fill();
   }
 
-  function kindStehend(f, pose, ph) {
+  // o.mund, o.bommel: siehe kopfZeichnen. o.beuge: Oberkörper kippt an der Hüfte nach vorne.
+  // o.hocke (0 bis 1): in die Knie gehen. o.wurf (0 bis 1): Wurfbewegung des vorderen Arms.
+  function kindStehend(f, pose, ph, o = {}) {
+    const beuge = o.beuge || 0, hocke = o.hocke || 0, huefte = -11 + 8 * hocke;
     ctx.lineCap = 'round';
+    const oben = (fn) => {
+      if (!beuge && !hocke) { fn(); return; }
+      ctx.save();
+      ctx.translate(0, huefte);
+      ctx.rotate(beuge);
+      ctx.translate(0, 11);
+      fn();
+      ctx.restore();
+    };
     const sw = Math.sin(ph);
     const bein = (a) => {
       const fx = Math.sin(a) * 11, fy = -11 + Math.cos(a) * 11;
       ctx.strokeStyle = f.hose;
       ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(0, -11);
+      ctx.moveTo(0, huefte);
+      if (hocke) ctx.lineTo(fx / 2 + 6 * hocke, (huefte + fy) / 2);   // Knie zeigt nach vorne
       ctx.lineTo(fx, fy - 1);
       ctx.stroke();
       ctx.fillStyle = '#3a2a20';
@@ -3882,19 +4343,39 @@
       ctx.fill();
     };
     bein(-sw * 0.5);
-    arm(Math.sin(sw * 0.6) * 9, -19.5 + Math.cos(sw * 0.6) * 9);
-    ctx.fillStyle = f.mantel;
-    rr(ctx, -5, -23, 10, 13, 4);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.15)';
-    ctx.fillRect(-5, -12.5, 10, 2);
+    oben(() => {
+      if (pose === 'singen') arm(7.5, -17.5);
+      else arm(Math.sin(sw * 0.6) * 9, -19.5 + Math.cos(sw * 0.6) * 9);
+      ctx.fillStyle = f.mantel;
+      rr(ctx, -5, -23, 10, 13, 4);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.15)';
+      ctx.fillRect(-5, -12.5, 10, 2);
+    });
     bein(sw * 0.5);
-    if (pose === 'ziehen') arm(8.5, -14 + Math.sin(ph * 2) * 0.6);
-    else arm(Math.sin(-sw * 0.6) * 9, -19.5 + Math.cos(-sw * 0.6) * 9);
-    ctx.fillStyle = f.muetze;
-    rr(ctx, -4.5, -24, 9.5, 2.6, 1.2);
-    ctx.fill();
-    kopfZeichnen(f, 0.5, -28.5);
+    oben(() => {
+      if (pose === 'ziehen') arm(8.5, -14 + Math.sin(ph * 2) * 0.6);
+      else if (pose === 'schoepfen') arm(8, -9.5);
+      else if (pose === 'werfen') {
+        const p = o.wurf || 0;
+        const a = p < 0.45 ? lerp(0.3, -2.6, p / 0.45) : p < 0.6 ? lerp(-2.6, 1.9, (p - 0.45) / 0.15) : lerp(1.9, 0.6, (p - 0.6) / 0.4);
+        const hx = Math.sin(a) * 9, hy = -19.5 + Math.cos(a) * 9;
+        arm(hx, hy);
+        if (p < 0.55) kugelSchneeball(hx, hy - 1, 2.2);
+      } else if (pose === 'singen') {
+        // Liederbuch vor dem Bauch, mit beiden Händen gehalten
+        ctx.fillStyle = '#8c1c2c';
+        rr(ctx, 4.5, -21.5, 5, 6.5, 0.8);
+        ctx.fill();
+        ctx.fillStyle = '#f4ecd8';
+        ctx.fillRect(5.2, -21, 1.2, 5.5);
+        arm(6, -16.5);
+      } else arm(Math.sin(-sw * 0.6) * 9, -19.5 + Math.cos(-sw * 0.6) * 9);
+      ctx.fillStyle = f.muetze;
+      rr(ctx, -4.5, -24, 9.5, 2.6, 1.2);
+      ctx.fill();
+      kopfZeichnen(f, 0.5, -28.5, o.mund || 0, o.bommel || 0);
+    });
   }
 
   function kindSitzend(f, jubeln) {
@@ -3958,9 +4439,40 @@
     ctx.stroke();
   }
 
+  // Kinder stehen nebeneinander und singen, der Schlitten steht hinter ihnen
+  function chorZeichnen(g) {
+    const sy = oberflaecheY(g.sx);
+    ctx.save();
+    ctx.translate(g.sx, sy + 1);
+    ctx.rotate(hangWinkel(g.sx));
+    ctx.scale(g.sRicht * g.s, g.s);
+    rodelZeichnenLokal();
+    ctx.restore();
+    const singt = singtGerade(g);
+    const takt = simZeit * TAU / (TAKT * 3);   // eine Schaukelbewegung pro Takt
+    const verbeugung = g.zustand === 'verbeugen' ? Math.sin(Math.PI * clamp(g.t / 1.4, 0, 1)) * 0.9 : 0;
+    for (const k of [1, 0]) {
+      const kx = g.x - g.dir * (k ? 16 : 0) * g.s;
+      const versatz = k ? 0.9 : 0;
+      const schaukel = singt ? Math.sin(takt + versatz) * 0.07 : 0;
+      const hops = singt ? Math.abs(Math.sin((takt + versatz) * 1.5)) * 0.8 : 0;
+      const mund = singt ? 0.4 + 0.6 * Math.abs(Math.sin(simZeit * TAU / TAKT + k)) : 0;
+      // Kind 0 schaut zum schiefen Kind 1 hinüber
+      const dir = k === 0 && g.blickT > 0 ? -g.dir : g.dir;
+      ctx.save();
+      ctx.translate(kx, oberflaecheY(kx) - 1.5 - hops * g.s);
+      ctx.scale(dir * g.s * (k ? 0.95 : 1), g.s * (k ? 0.95 : 1));
+      ctx.rotate(schaukel * dir * g.dir);
+      kindStehend(g.farben[k], g.zustand === 'singen' ? 'singen' : 'stehen', 0, { mund, bommel: Math.sin(takt * 2 + versatz) * (singt ? 1.4 : 0), beuge: verbeugung });
+      ctx.restore();
+    }
+  }
+
   function rodelZeichnen() {
     const g = RODEL.g;
     if (!g) return;
+    if (g.zustand === 'singen' || g.zustand === 'verbeugen') { chorZeichnen(g); return; }
+    if (g.zustand === 'aufbauen' || g.zustand === 'schlacht') { schlachtZeichnen(g); return; }
     const sy = oberflaecheY(g.sx);
     const auf = g.zustand === 'aufsitzen';
     const hopP = auf ? clamp(g.hopT / RODEL_HOPF, 0, 1) : 0;

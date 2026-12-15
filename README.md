@@ -11,6 +11,8 @@ Ein Userscript für Tampermonkey, das jede Website in eine kleine Winterlandscha
 - **Schneemänner** (bis zu 5), die nach und nach gebaut werden und sich Schneeballschlachten liefern
 - **Weihnachtsmann-Schlitten** mit Rentieren, Glitzerschweif und verlorenen Geschenken
 - **Tiere und Gäste:** Hase, Rotkehlchen, rodelnde Kinder und ab und zu ein Pinguin
+- **Kinderchor:** Manchmal stellen sich die Kinder an eine Tanne und singen eine oder zwei Strophen „O Tannenbaum“. Die Lichter blinken im Takt, Rotkehlchen und Hase hören zu
+- **Kinder-Schneeballschlacht:** Manchmal stellen die Kinder ihren Schlitten als Deckung auf und bewerfen einen Schneemann. Er wirft zurück, zum Schluss mit einem großen Ball, und die Kinder rennen lachend davon
 - **Countdown-Schilder** bis Heiligabend und nach Weihnachten bis Silvester
 - **Pause bei Videos:** Der Schnee blendet sich aus, solange ein Video läuft
 - **Nachtmodus** mit Mond, funkelnden Sternen, goldenen Sternschnuppen und gelegentlichem Polarlicht
@@ -67,6 +69,8 @@ Alle Optionen stehen oben im Skript im Block `CONFIG`. Jede Funktion lässt sich
 | `esc.modus` | `'doppelt'`: erst zweimal ESC kurz hintereinander blendet um |
 | `esc.merken` | `'seite'`, `'global'` oder `'nie'` |
 | `videoPause.aktiv` | Pause bei Videos ein/aus |
+| `rodeln.singen.aktiv` | Kinder singen an der Tanne, `anteil` = wie oft statt nur Rodeln (Standard `0.33`), `strophen` = `[1, 2]` |
+| `rodeln.schlacht.aktiv` | Kinder machen eine Schneeballschlacht gegen einen Schneemann, `anteil` = wie oft (Standard `0.33`), `wuerfe` = Würfe der Kinder |
 | `hase.max` | Wie viele Hasen gleichzeitig herumhüpfen (Standard `2`) |
 | `hase.schneehase` | Jeder zweite Hase ist ein weißer Schneehase (Standard `true`) |
 | `menue.aktiv` | Radialmenü ein/aus, `menue.ruhe` = Deckkraft im Ruhezustand |
